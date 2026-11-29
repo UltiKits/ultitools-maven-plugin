@@ -17,7 +17,9 @@ Add `com.ultikits:ultitools-maven-plugin` (2.1.0 or later) to your project's bui
 mvn ultitools:docs
 ```
 
-The goal reads the resolved `com.ultikits:UltiTools-API` JAR and extracts the files listed in its documentation index. It writes the framework's Maven version to `target/ultitools-docs/VERSION`. If the project also depends on `com.ultikits:ultitools-testkit` (including in test scope), its bundle is extracted under `target/ultitools-docs/testkit/`. Older JARs with no bundle are reported without failing the build. Use a clean build directory when switching versions to avoid retaining files from a previous extraction.
+The goal reads the resolved `com.ultikits:UltiTools-API` JAR and extracts the files listed in its documentation index. It writes the framework's Maven version to `target/ultitools-docs/VERSION`. If the project also depends on `com.ultikits:ultitools-testkit` (including in test scope), its bundle is extracted under `target/ultitools-docs/testkit/`. Older JARs with no bundle are reported without failing the build.
+
+The goal owns the entire `target/ultitools-docs/` directory. It prepares the next output in a temporary directory under the build directory before replacing the old output. No `clean` is needed when switching versions: old pages, testkit files, and guides not produced by the current run are removed. If no framework JAR is resolved, the goal removes the previous output without generating a new directory. If generation or replacement fails, the goal warns instead of failing the build or publishing a partial directory.
 
 The full English guide is downloaded from `/v<framework-version>/llms-full.txt` and copied to `target/ultitools-docs/guide/llms-full.txt`. The Maven local repository caches it at `.cache/ultitools-docs/<framework-version>/llms-full.txt`. Released versions reuse the cache; `-SNAPSHOT` versions refresh after 24 hours or with `-U`, falling back to the cached copy if refresh fails. With Maven offline (`-o`), the goal only uses the cache. An unavailable guide warns without failing the build.
 
@@ -27,7 +29,7 @@ The goal is opt-in. To run it as part of the build, add an execution with `<goal
 |---|---|---|---|
 | `downloadGuide` | `ultitools.docs.downloadGuide` | `true` | Set `false` to extract only the embedded bundles, with no guide download or cache read. Maven still resolves project dependencies as usual. |
 | `docsSiteUrl` | `ultitools.docs.siteUrl` | `https://dev.ultikits.com` | Base URL of the developer documentation site. |
-| `skip` | `ultitools.docs.skip` | `false` | Skip extraction and guide download. |
+| `skip` | `ultitools.docs.skip` | `false` | Skip extraction and guide download; leave the existing output directory untouched. |
 
 ## Publishing with `ultitools:deploy`
 

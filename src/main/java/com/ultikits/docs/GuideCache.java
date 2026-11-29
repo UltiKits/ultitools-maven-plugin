@@ -52,9 +52,22 @@ public final class GuideCache {
                     }
                 }
             }
-            Files.copy(cached, DocsFiles.destination(output, "guide/" + GUIDE), StandardCopyOption.REPLACE_EXISTING);
+            copyCachedGuide(cached, output);
         } catch (IOException e) {
             log.warn("Could not use the cached UltiTools guide for " + version + ": " + e.getMessage());
+        }
+    }
+
+    private static void copyCachedGuide(Path cached, Path output) throws IOException {
+        // 先复制到输出树之外；读取缓存失败时，输出树里不会留下部分指南。
+        Path parent = Files.createDirectories(output.toAbsolutePath().normalize().getParent());
+        Path temporary = Files.createTempFile(parent, "guide-", ".tmp");
+        try {
+            Files.copy(cached, temporary, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(temporary, DocsFiles.destination(output, "guide/" + GUIDE),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temporary);
         }
     }
 

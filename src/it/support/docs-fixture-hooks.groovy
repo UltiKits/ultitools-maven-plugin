@@ -15,7 +15,8 @@ def versions = [
     'docs-maven-offline': '7.1.13',
     'docs-maven-offline-cached': '7.1.14',
     'docs-download-disabled': '7.1.15',
-    'docs-skip': '7.1.16'
+    'docs-skip': '7.1.16',
+    'docs-version-change': '7.1.17'
 ]
 def version = versions[scenario]
 assert version != null
@@ -27,23 +28,25 @@ def output = new File(basedir, (scenario == 'docs-with-testkit' ? 'out' : 'targe
 def cache = new File(localRepositoryPath, ".cache/ultitools-docs/${version}/llms-full.txt")
 def outputGuide = new File(output, 'guide/llms-full.txt')
 
-def indexed = { Map files ->
-    JsonOutput.toJson([frameworkVersion: version, formatVersion: 1,
+def nextVersion = '7.2.17'
+def nextFrameworkFiles = ['README.md': 'Updated framework reference\n']
+def indexed = { Map files, String bundleVersion = version ->
+    JsonOutput.toJson([frameworkVersion: bundleVersion, formatVersion: 1,
                        files: (files.keySet().toList() + ['index.json']).sort()]) + '\n'
 }
 
-def installFixture = { String artifact, Map files ->
-    def path = new File(localRepositoryPath, "com/ultikits/${artifact}/${version}")
+def installFixture = { String artifact, Map files, String fixtureVersion = version ->
+    def path = new File(localRepositoryPath, "com/ultikits/${artifact}/${fixtureVersion}")
     path.mkdirs()
-    new File(path, "${artifact}-${version}.pom").setText("""\
+    new File(path, "${artifact}-${fixtureVersion}.pom").setText("""\
 <project xmlns="http://maven.apache.org/POM/4.0.0">
     <modelVersion>4.0.0</modelVersion><groupId>com.ultikits</groupId>
-    <artifactId>${artifact}</artifactId><version>${version}</version>
+    <artifactId>${artifact}</artifactId><version>${fixtureVersion}</version>
 </project>
 """, 'UTF-8')
-    new JarOutputStream(new FileOutputStream(new File(path, "${artifact}-${version}.jar"))).withCloseable { jar ->
+    new JarOutputStream(new FileOutputStream(new File(path, "${artifact}-${fixtureVersion}.jar"))).withCloseable { jar ->
         def entries = files == null ? ['legacy.txt': 'No documentation index.'] :
-                (files + ['index.json': indexed(files), 'unlisted.md': 'Do not extract this.']).collectEntries { k, v ->
+                (files + ['index.json': indexed(files, fixtureVersion), 'unlisted.md': 'Do not extract this.']).collectEntries { k, v ->
                     [(indexPrefix + k): v]
                 }
         entries.each { name, text ->
@@ -58,8 +61,15 @@ if (stage == 'setup') {
     output.deleteDir()
     cache.delete()
     installFixture('UltiTools-API', scenario == 'docs-no-bundle' ? null : frameworkFiles)
-    if (scenario == 'docs-with-testkit') {
+    if (scenario in ['docs-with-testkit', 'docs-version-change']) {
         installFixture('ultitools-testkit', testkitFiles)
+    }
+    if (scenario == 'docs-version-change') {
+        installFixture('UltiTools-API', nextFrameworkFiles, nextVersion)
+    }
+    if (scenario == 'docs-skip') {
+        output.mkdirs()
+        new File(output, 'VERSION').setText('previous version\n', 'UTF-8')
     }
     if (scenario == 'docs-maven-offline-cached') {
         cache.parentFile.mkdirs()
@@ -93,14 +103,26 @@ if (stage == 'setup') {
 try {
     def log = new File(basedir, 'build.log').getText('UTF-8')
     if (scenario != 'docs-unreachable') {
-        def expectedRequests = scenario in ['docs-embedded', 'docs-no-bundle'] ? ["GET /v${version}/llms-full.txt".toString()] : []
+        def expectedRequests = scenario in ['docs-embedded', 'docs-no-bundle', 'docs-version-change'] ? ["GET /v${version}/llms-full.txt".toString()] : []
         def actualRequests = context.get('docsRequests')
         assert actualRequests == expectedRequests
         println "Guide HTTP requests for ${scenario}: ${actualRequests.size()}"
     }
     if (scenario == 'docs-skip') {
-        assert !output.exists()
+        assert output.list().toList() == ['VERSION']
+        assert new File(output, 'VERSION').getText('UTF-8') == 'previous version\n'
         assert !cache.exists()
+        return true
+    }
+
+    if (scenario == 'docs-version-change') {
+        assert new File(output, 'VERSION').getText('UTF-8') == nextVersion + '\n'
+        assert new File(output, 'README.md').getText('UTF-8') == nextFrameworkFiles['README.md']
+        assert new File(output, 'index.json').getText('UTF-8') == indexed(nextFrameworkFiles, nextVersion)
+        assert cache.getText('UTF-8') == guide
+        def stale = ['guide', 'migration', 'testkit'].findAll { new File(output, it).exists() }
+        assert stale.empty : "Stale files after upgrading ${version} to ${nextVersion}: ${stale}"
+        println "Replaced ${version} with ${nextVersion}; no old guide, pages, or testkit"
         return true
     }
 
