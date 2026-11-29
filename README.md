@@ -8,6 +8,7 @@ Version 2.0.0 talks only to the new UltiCloud backend (`/v1` API at `https://api
 - `ultitools:withdraw` and `ultitools:delete-module` withdraw a version or delete a module; explicit goals only, never part of a build lifecycle.
 - `ultitools:install` copies the built JAR into a local test server's plugin folder (unchanged).
 - `ultitools:docs` copies version-matched developer documentation into the build directory (optional, since 2.1.0).
+- `ultitools:check-migration` checks Java sources for removed and deprecated UltiTools APIs (optional, since 2.1.0).
 
 ## Extracting developer documentation with `ultitools:docs`
 
@@ -34,6 +35,28 @@ The goal is opt-in. To run it as part of the build, add an execution with `<goal
 | `downloadGuide` | `ultitools.docs.downloadGuide` | `true` | Set `false` to extract only the embedded bundles, with no guide download or cache read. Maven still resolves project dependencies as usual. |
 | `docsSiteUrl` | `ultitools.docs.siteUrl` | `https://dev.ultikits.com` | Base URL of the developer documentation site. |
 | `skip` | `ultitools.docs.skip` | `false` | Skip extraction and guide download; leave the existing output directory untouched. |
+
+## Checking an upgrade with `ultitools:check-migration`
+
+After changing the framework dependency in your POM, run:
+
+```bash
+mvn ultitools:check-migration
+```
+
+To include the check in your build, add an execution with `<goal>check-migration</goal>` to the plugin. Its default phase is `process-sources`. The check reads `migration/migrations.json` from the documentation bundle in the resolved `com.ultikits:UltiTools-API` JAR. It does not require `ultitools:docs` or fetch anything itself; Maven still resolves dependencies as usual. Older JARs with no migration table are reported without failing the build. An unsupported table format warns and skips the check.
+
+The goal scans `.java` files in the Maven project's compile and test source roots (`src/main/java` and `src/test/java` by default). Missing directories are ignored. It reads sources using `project.build.sourceEncoding`, or the platform default if unset. Malformed or unmappable bytes are replaced rather than aborting the scan. The log summarizes how many files and class or annotation rows were checked, including when there are no matching row kinds to check.
+
+Explicit imports of old types and fully qualified references match directly. A simple class name (`OldType`) or annotation (`@OldMark`) matches when a single-type import names the old type. Without a single-type import for that name, the old package must be imported with `*` or be the file's own package. A single-type import from another package takes precedence, so changing an annotation's import to its new package works even if the simple name stays the same.
+
+The check ignores comments, character and string literals, and text blocks. It uses source spellings and package/import declarations, not Java symbol resolution: it does not resolve local shadowing or wildcard ambiguity, translate Unicode escapes, or rewrite sources. It skips `method` and `config-key` rows.
+
+Removed APIs fail the build; deprecated APIs only warn. Each diagnostic gives `file:line`, the replacement and a link target such as `target/ultitools-docs/migration/7.0.md#old-type`. To extract the referenced pages, run `mvn ultitools:docs -Dultitools.docs.downloadGuide=false` separately.
+
+| Parameter | Property | Default | Meaning |
+|---|---|---|---|
+| `skip` | `ultitools.migration.skip` | `false` | Set `true` to skip reading the table and scanning Java sources. |
 
 ## Publishing with `ultitools:deploy`
 
