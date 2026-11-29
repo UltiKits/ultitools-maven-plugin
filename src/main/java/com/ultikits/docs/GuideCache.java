@@ -6,8 +6,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
@@ -18,7 +20,9 @@ import java.util.regex.Pattern;
 /** Best-effort, version-keyed cache of the full English guide. */
 public final class GuideCache {
     private static final String GUIDE = "llms-full.txt";
+    private static final String FAILURE_MARKER = GUIDE + ".failure";
     private static final Duration SNAPSHOT_TTL = Duration.ofHours(24);
+    private static final Duration FAILURE_TTL = Duration.ofHours(24);
     private static final Pattern VERSION_SEGMENT = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._+\\-]*");
 
     private final Clock clock;
@@ -42,19 +46,70 @@ public final class GuideCache {
                 return;
             }
             if (!offline && (!exists || needsRefresh(cached, version, updateSnapshots))) {
-                try {
-                    download(site, version, cached);
-                } catch (IOException | IllegalArgumentException e) {
-                    log.warn("Could not download the UltiTools guide for " + version + ": " + e.getMessage()
-                            + (exists ? "; using the cached guide" : ""));
-                    if (!exists) {
-                        return;
-                    }
-                }
+                exists = refreshGuide(cached, site, version, exists, updateSnapshots, log);
             }
-            copyCachedGuide(cached, output);
+            if (exists) {
+                copyCachedGuide(cached, output);
+            }
         } catch (IOException e) {
             log.warn("Could not use the cached UltiTools guide for " + version + ": " + e.getMessage());
+        }
+    }
+
+    private boolean refreshGuide(Path cached, String site, String version, boolean hasGuide,
+                                 boolean forceRetry, Log log) {
+        Path marker = cached.resolveSibling(FAILURE_MARKER);
+        String fallback = hasGuide ? "; using the cached guide" : "";
+        String failure = forceRetry ? null : readRecentFailure(marker, log);
+        if (failure != null) {
+            log.debug("Skipping download of the UltiTools guide for " + version
+                    + " after a recent failure: " + failure + fallback);
+            return hasGuide;
+        }
+
+        try {
+            download(site, version, cached);
+        } catch (IOException | IllegalArgumentException e) {
+            String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            try {
+                recordFailure(marker, reason);
+            } catch (IOException markerError) {
+                log.debug("Could not record the UltiTools guide download failure", markerError);
+            }
+            log.warn("Could not download the UltiTools guide for " + version + ": " + reason + fallback);
+            return hasGuide;
+        }
+
+        try {
+            Files.deleteIfExists(marker);
+        } catch (IOException e) {
+            log.debug("Could not remove the UltiTools guide failure marker", e);
+        }
+        return true;
+    }
+
+    private String readRecentFailure(Path marker, Log log) {
+        try {
+            if (Files.getLastModifiedTime(marker).toInstant().isAfter(clock.instant().minus(FAILURE_TTL))) {
+                return new String(Files.readAllBytes(marker), StandardCharsets.UTF_8);
+            }
+        } catch (NoSuchFileException ignored) {
+            // 尚无失败记录，或另一次构建下载成功后已删除记录。
+        } catch (IOException e) {
+            log.debug("Could not read the UltiTools guide failure marker", e);
+        }
+        return null;
+    }
+
+    private void recordFailure(Path marker, String reason) throws IOException {
+        Path parent = Files.createDirectories(marker.getParent());
+        Path temporary = Files.createTempFile(parent, "guide-failure-", ".tmp");
+        try {
+            Files.write(temporary, reason.getBytes(StandardCharsets.UTF_8));
+            Files.setLastModifiedTime(temporary, FileTime.from(clock.instant()));
+            replaceCacheFile(temporary, marker);
+        } finally {
+            Files.deleteIfExists(temporary);
         }
     }
 
@@ -105,16 +160,20 @@ public final class GuideCache {
                     }
                 }
                 Files.setLastModifiedTime(temporary, FileTime.from(clock.instant()));
-                try {
-                    Files.move(temporary, cached, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException e) {
-                    Files.move(temporary, cached, StandardCopyOption.REPLACE_EXISTING);
-                }
+                replaceCacheFile(temporary, cached);
             } finally {
                 Files.deleteIfExists(temporary);
             }
         } finally {
             request.disconnect();
+        }
+    }
+
+    private static void replaceCacheFile(Path temporary, Path destination) throws IOException {
+        try {
+            Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 }

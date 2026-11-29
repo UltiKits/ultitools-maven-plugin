@@ -21,7 +21,9 @@ The goal reads the resolved `com.ultikits:UltiTools-API` JAR and extracts the fi
 
 The goal owns the entire `target/ultitools-docs/` directory. It prepares the next output in a temporary directory under the build directory before replacing the old output. No `clean` is needed when switching versions: old pages, testkit files, and guides not produced by the current run are removed. If no framework JAR is resolved, the goal removes the previous output without generating a new directory. If generation or replacement fails, the goal warns instead of failing the build or publishing a partial directory.
 
-The full English guide is downloaded from `/v<framework-version>/llms-full.txt` and copied to `target/ultitools-docs/guide/llms-full.txt`. The Maven local repository caches it at `.cache/ultitools-docs/<framework-version>/llms-full.txt`. Released versions reuse the cache; `-SNAPSHOT` versions refresh after 24 hours or with `-U`, falling back to the cached copy if refresh fails. With Maven offline (`-o`), the goal only uses the cache. An unavailable guide warns without failing the build.
+The full English guide is downloaded from `/v<framework-version>/llms-full.txt` and copied to `target/ultitools-docs/guide/llms-full.txt`. The Maven local repository caches it at `.cache/ultitools-docs/<framework-version>/llms-full.txt`. Released versions reuse the cached guide; `-SNAPSHOT` versions refresh after 24 hours or with `-U`, falling back to the cached copy if refresh fails.
+
+A failed download warns without failing the build. For the next 24 hours, builds skip retrying that version, log the failure only at debug level, and still use any cached guide. Use `mvn -U ultitools:docs` to retry immediately, for both releases and snapshots. A successful download clears the recorded failure. Maven offline mode (`-o`) still only uses an existing guide, without reading or updating the recorded failure.
 
 The goal is opt-in. To run it as part of the build, add an execution with `<goal>docs</goal>` to the plugin; its default phase is `generate-resources`.
 

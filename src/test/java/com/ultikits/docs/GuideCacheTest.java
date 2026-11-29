@@ -74,6 +74,75 @@ public class GuideCacheTest extends TestCase {
         assertEquals(previous, Files.getLastModifiedTime(cached(SNAPSHOT)).toInstant());
         assertEquals("old", read(cached(SNAPSHOT)));
         assertEquals("old", read(output.resolve("guide/llms-full.txt")));
+        Files.delete(output.resolve("guide/llms-full.txt"));
+
+        runAt(NOW.plus(Duration.ofHours(23)), SNAPSHOT, false, false);
+        assertEquals("No retry while the refresh failure is fresh", 1, server.requests().size());
+        assertEquals(previous, Files.getLastModifiedTime(cached(SNAPSHOT)).toInstant());
+        assertEquals("old", read(output.resolve("guide/llms-full.txt")));
+        assertEquals(1L, logCount("WARN"));
+        assertEquals(1L, logCount("DEBUG"));
+    }
+
+    public void testUnavailableReleaseRetriesAtFailureTtl() throws IOException {
+        Instant expiry = NOW.plus(Duration.ofHours(24));
+        server.on("GET", route(RELEASE), 404, "not found");
+        server.on("GET", route(RELEASE), 503, "unavailable");
+
+        run(RELEASE, false, false);
+        runAt(expiry.minusSeconds(1), RELEASE, false, false);
+        assertEquals("No request after the initial 404 until the failure expires", 1, server.requests().size());
+        assertEquals(1L, logCount("WARN"));
+        assertEquals(1L, logCount("DEBUG"));
+        assertTrue(log.all().contains("HTTP 404"));
+        assertFalse(Files.exists(output.resolve("guide/llms-full.txt")));
+        assertEquals(NOW, Files.getLastModifiedTime(failureMarker(RELEASE)).toInstant());
+        assertTrue(read(failureMarker(RELEASE)).contains("HTTP 404"));
+
+        runAt(expiry, RELEASE, false, false);
+        assertEquals(2, server.requests().size());
+        assertEquals(2L, logCount("WARN"));
+        assertEquals(expiry, Files.getLastModifiedTime(failureMarker(RELEASE)).toInstant());
+        assertTrue(read(failureMarker(RELEASE)).contains("HTTP 503"));
+
+        runAt(expiry.plusSeconds(1), RELEASE, false, false);
+        assertEquals("The new failure starts its own 24-hour window", 2, server.requests().size());
+    }
+
+    public void testUpdateSnapshotsRetriesFreshFailureAndSuccessClearsMarkerForBothVersions() throws IOException {
+        for (String version : new String[] {RELEASE, SNAPSHOT}) {
+            int before = server.requests().size();
+            server.on("GET", route(version), 503, "unavailable");
+            server.on("GET", route(version), 200, "guide for " + version);
+
+            run(version, false, false);
+            assertTrue("The failed download should leave a marker for " + version,
+                    Files.isRegularFile(failureMarker(version)));
+            run(version, false, true);
+            assertEquals("-U should bypass a recent failure for " + version, before + 2, server.requests().size());
+            assertEquals("guide for " + version, read(output.resolve("guide/llms-full.txt")));
+            assertEquals("guide for " + version, read(cached(version)));
+            assertFalse(Files.exists(failureMarker(version)));
+        }
+    }
+
+    public void testOfflineIgnoresFailureMarkerAndPreservesOfflineWarnings() throws IOException {
+        server.on("GET", route(RELEASE), 404, "not found");
+        run(RELEASE, false, false);
+        Path marker = failureMarker(RELEASE);
+        String failure = read(marker);
+        log.lines().clear();
+
+        runAt(NOW.plusSeconds(1), RELEASE, true, true);
+        assertEquals(1, server.requests().size());
+        assertEquals(1L, logCount("WARN"));
+        assertTrue(log.all().contains("Maven is offline"));
+        assertEquals(0L, logCount("DEBUG"));
+        assertEquals(NOW, Files.getLastModifiedTime(marker).toInstant());
+        assertEquals(failure, read(marker));
+
+        run(SNAPSHOT, true, false);
+        assertFalse(Files.exists(failureMarker(SNAPSHOT)));
     }
 
     public void testReleaseCacheIsNeverRefreshedEvenWithUpdateSnapshots() throws IOException {
@@ -100,6 +169,19 @@ public class GuideCacheTest extends TestCase {
 
     private void run(String version, boolean offline, boolean updateSnapshots) {
         guide.copyGuide(repository, output, version, server.baseUrl() + "/", offline, updateSnapshots, log);
+    }
+
+    private void runAt(Instant time, String version, boolean offline, boolean updateSnapshots) {
+        new GuideCache(Clock.fixed(time, ZoneOffset.UTC))
+                .copyGuide(repository, output, version, server.baseUrl(), offline, updateSnapshots, log);
+    }
+
+    private long logCount(String level) {
+        return log.lines().stream().filter(line -> line.startsWith(level + " ")).count();
+    }
+
+    private Path failureMarker(String version) {
+        return cached(version).resolveSibling("llms-full.txt.failure");
     }
 
     private void seed(String version, Instant mtime) throws IOException {

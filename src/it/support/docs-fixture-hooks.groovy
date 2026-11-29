@@ -60,6 +60,7 @@ def installFixture = { String artifact, Map files, String fixtureVersion = versi
 if (stage == 'setup') {
     output.deleteDir()
     cache.delete()
+    new File(cache.parentFile, 'llms-full.txt.failure').delete()
     installFixture('UltiTools-API', scenario == 'docs-no-bundle' ? null : frameworkFiles)
     if (scenario in ['docs-with-testkit', 'docs-version-change']) {
         installFixture('ultitools-testkit', testkitFiles)
@@ -76,24 +77,24 @@ if (stage == 'setup') {
         cache.setText(guide, 'UTF-8')
     }
 
-    int port
-    if (scenario == 'docs-unreachable') {
-        new ServerSocket(0, 1, InetAddress.getByName('127.0.0.1')).withCloseable { port = it.localPort }
-    } else {
-        def requests = Collections.synchronizedList([])
-        def stub = HttpServer.create(new InetSocketAddress('127.0.0.1', 0), 0)
-        stub.createContext('/') { exchange ->
-            requests.add("${exchange.requestMethod} ${exchange.requestURI}".toString())
+    def requests = Collections.synchronizedList([])
+    def stub = HttpServer.create(new InetSocketAddress('127.0.0.1', 0), 0)
+    stub.createContext('/') { exchange ->
+        requests.add("${exchange.requestMethod} ${exchange.requestURI}".toString())
+        if (scenario == 'docs-unreachable') {
+            exchange.sendResponseHeaders(404, -1)
+            exchange.close()
+        } else {
             byte[] body = guide.getBytes('UTF-8')
             exchange.sendResponseHeaders(200, body.length)
             exchange.responseBody.withCloseable { it.write(body) }
         }
-        // The dispatcher inherits daemon status so a failed Maven invocation cannot leak a JVM thread.
-        Thread.startDaemon { stub.start() }.join()
-        port = stub.address.port
-        context.put('docsStub', stub)
-        context.put('docsRequests', requests)
     }
+    // 分派线程继承守护状态；子构建失败也不会阻止 JVM 退出。
+    Thread.startDaemon { stub.start() }.join()
+    int port = stub.address.port
+    context.put('docsStub', stub)
+    context.put('docsRequests', requests)
     def config = new File(basedir, '.mvn/maven.config')
     config.parentFile.mkdirs()
     config.setText("-Dultitools.docs.siteUrl=http://127.0.0.1:${port}\n", 'UTF-8')
@@ -102,12 +103,11 @@ if (stage == 'setup') {
 
 try {
     def log = new File(basedir, 'build.log').getText('UTF-8')
-    if (scenario != 'docs-unreachable') {
-        def expectedRequests = scenario in ['docs-embedded', 'docs-no-bundle', 'docs-version-change'] ? ["GET /v${version}/llms-full.txt".toString()] : []
-        def actualRequests = context.get('docsRequests')
-        assert actualRequests == expectedRequests
-        println "Guide HTTP requests for ${scenario}: ${actualRequests.size()}"
-    }
+    def fetchesGuide = scenario in ['docs-embedded', 'docs-no-bundle', 'docs-version-change', 'docs-unreachable']
+    def expectedRequests = fetchesGuide ? ["GET /v${version}/llms-full.txt".toString()] : []
+    def actualRequests = context.get('docsRequests')
+    assert actualRequests == expectedRequests
+    println "Guide HTTP requests for ${scenario}: ${actualRequests.size()}"
     if (scenario == 'docs-skip') {
         assert output.list().toList() == ['VERSION']
         assert new File(output, 'VERSION').getText('UTF-8') == 'previous version\n'
