@@ -7,6 +7,27 @@ Version 2.0.0 talks only to the new UltiCloud backend (`/v1` API at `https://api
 - `ultitools:deploy` publishes the built module JAR to **UltiCloud** with a developer key.
 - `ultitools:withdraw` and `ultitools:delete-module` withdraw a version or delete a module; explicit goals only, never part of a build lifecycle.
 - `ultitools:install` copies the built JAR into a local test server's plugin folder (unchanged).
+- `ultitools:docs` copies version-matched developer documentation into the build directory (optional, since 2.1.0).
+
+## Extracting developer documentation with `ultitools:docs`
+
+Add `com.ultikits:ultitools-maven-plugin` (2.1.0 or later) to your project's build plugins and run:
+
+```bash
+mvn ultitools:docs
+```
+
+The goal reads the resolved `com.ultikits:UltiTools-API` JAR and extracts the files listed in its documentation index. It writes the framework's Maven version to `target/ultitools-docs/VERSION`. If the project also depends on `com.ultikits:ultitools-testkit` (including in test scope), its bundle is extracted under `target/ultitools-docs/testkit/`. Older JARs with no bundle are reported without failing the build. Use a clean build directory when switching versions to avoid retaining files from a previous extraction.
+
+The full English guide is downloaded from `/v<framework-version>/llms-full.txt` and copied to `target/ultitools-docs/guide/llms-full.txt`. The Maven local repository caches it at `.cache/ultitools-docs/<framework-version>/llms-full.txt`. Released versions reuse the cache; `-SNAPSHOT` versions refresh after 24 hours or with `-U`, falling back to the cached copy if refresh fails. With Maven offline (`-o`), the goal only uses the cache. An unavailable guide warns without failing the build.
+
+The goal is opt-in. To run it as part of the build, add an execution with `<goal>docs</goal>` to the plugin; its default phase is `generate-resources`.
+
+| Parameter | Property | Default | Meaning |
+|---|---|---|---|
+| `downloadGuide` | `ultitools.docs.downloadGuide` | `true` | Set `false` to extract only the embedded bundles, with no guide download or cache read. Maven still resolves project dependencies as usual. |
+| `docsSiteUrl` | `ultitools.docs.siteUrl` | `https://dev.ultikits.com` | Base URL of the developer documentation site. |
+| `skip` | `ultitools.docs.skip` | `false` | Skip extraction and guide download. |
 
 ## Publishing with `ultitools:deploy`
 
