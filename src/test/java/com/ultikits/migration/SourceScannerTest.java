@@ -31,6 +31,40 @@ public class SourceScannerTest extends TestCase {
                 "1:OldMark", "2:OldMark", "3:OldMark", "5:OldMark");
     }
 
+    public void testMovedAnnotationDoesNotMatch() {
+        assertHits("import new.api.OldMark;\n@OldMark\nclass Sample {}\n");
+    }
+
+    public void testAuthorAnnotationDoesNotMatch() {
+        assertHits("import author.annotations.OldMark;\n@OldMark(\"sample\")\nclass Sample {}\n");
+        assertHits("package author.annotations;\n@interface OldMark {}\n@OldMark class Sample {}\n");
+    }
+
+    public void testWildcardImportBindsSimpleNames() {
+        assertHits("import old /* gap */ .api.*;\n@OldMark\nclass Sample extends Legacy {}\n"
+                        + "class NestedUse { Legacy.Nested value; }\n",
+                "2:OldMark", "3:Legacy", "4:Legacy");
+    }
+
+    public void testSamePackageBindsSimpleNames() {
+        assertHits("\uFEFFpackage old.api;\n@OldMark\nclass Sample extends Legacy {}\n",
+                "2:OldMark", "3:Legacy");
+    }
+
+    public void testSingleTypeImportsTakePrecedenceOverWildcardAndSamePackage() {
+        assertHits("package old.api;\nimport old.api.*;\nimport another.OldMark;\nimport another.Legacy;\n"
+                        + "@OldMark\nclass Sample extends Legacy {}\n@old.api.OldMark class Direct {}\n",
+                "7:OldMark");
+    }
+
+    public void testSingleTypeImportBindsSimpleClassName() {
+        assertHits("import old.api.Legacy;\nclass Sample extends Legacy {}\n", "1:Legacy", "2:Legacy");
+    }
+
+    public void testStaticImportsDoNotBindOrdinarySimpleNames() {
+        assertHits("import static old.api.Legacy.member;\nclass Sample { Legacy value; }\n", "1:Legacy");
+    }
+
     public void testNameBoundariesAndPackageDeclaration() {
         assertHits("package old.api.Legacy;\nclass Legacy {}\nLegacy value;\n"
                 + "longer.old.api.Legacy a; old.api.LegacySuffix b; old.api.Legacy$Extra c;\n"
@@ -38,7 +72,7 @@ public class SourceScannerTest extends TestCase {
     }
 
     public void testCommentsAndLiteralsAreIgnoredWithoutMovingLineNumbers() {
-        assertHits("// old.api.Legacy @OldMark\r\n"
+        assertHits("package old.api; // old.api.Legacy @OldMark\r\n"
                         + "/* old.api.Legacy\r\n @OldMark */\n"
                         + "String value = \"escaped \\\" old.api.Legacy @OldMark\";\n"
                         + "char quote = '\\\''; /* old.api.Legacy */\n"

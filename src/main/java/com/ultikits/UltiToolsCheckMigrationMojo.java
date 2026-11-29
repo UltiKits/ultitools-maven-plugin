@@ -19,13 +19,17 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /** Checks Java sources against the resolved framework's migration table. */
@@ -48,28 +52,43 @@ public class UltiToolsCheckMigrationMojo extends AbstractMojo {
     public void execute() throws MojoExecutionException, MojoFailureException {
         if (skip) {
             getLog().info("UltiTools migration check skipped");
+            logSummary(0, 0);
             return;
         }
         List<MigrationTable.Entry> entries = loadMigrations();
         if (entries.isEmpty()) {
+            logSummary(0, 0);
             return;
         }
         Charset encoding;
         try {
             encoding = sourceEncoding == null || sourceEncoding.isEmpty()
-                    ? StandardCharsets.UTF_8 : Charset.forName(sourceEncoding);
+                    ? Charset.defaultCharset() : Charset.forName(sourceEncoding);
         } catch (IllegalArgumentException e) {
             throw new MojoExecutionException("Invalid project.build.sourceEncoding: " + sourceEncoding, e);
         }
+        CharsetDecoder decoder = encoding.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(CodingErrorAction.REPLACE);
         Path projectRoot = project.getBasedir().toPath().toAbsolutePath().normalize();
         Path docs = buildDirectory.toPath().toAbsolutePath().normalize().resolve("ultitools-docs");
         SourceScanner scanner = new SourceScanner(entries);
-        int removed = scanSources(projectRoot, "src/main/java", docs, encoding, scanner)
-                + scanSources(projectRoot, "src/test/java", docs, encoding, scanner);
-        if (removed > 0) {
-            throw new MojoFailureException("UltiTools migration check found " + removed
+        Set<String> roots = new LinkedHashSet<>(project.getCompileSourceRoots());
+        roots.addAll(project.getTestCompileSourceRoots());
+        ScanResult result = new ScanResult();
+        for (String sourceRoot : roots) {
+            Path root = projectRoot.resolve(sourceRoot).normalize();
+            scanSources(projectRoot, root, docs, decoder, scanner, result);
+        }
+        logSummary(result.files.size(), entries.size());
+        if (result.removed > 0) {
+            throw new MojoFailureException("UltiTools migration check found " + result.removed
                     + " reference(s) to removed APIs; see the errors above");
         }
+    }
+
+    private void logSummary(int files, int rows) {
+        getLog().info("Checked " + files + " Java file(s) against " + rows + " class/annotation migration row(s)");
     }
 
     private List<MigrationTable.Entry> loadMigrations() {
@@ -98,28 +117,29 @@ public class UltiToolsCheckMigrationMojo extends AbstractMojo {
         return Collections.emptyList();
     }
 
-    private int scanSources(Path projectRoot, String sourceRoot, Path docs, Charset encoding, SourceScanner scanner)
-            throws MojoExecutionException {
-        Path root = projectRoot.resolve(sourceRoot);
-        if (!Files.exists(root)) {
-            return 0;
+    private void scanSources(Path projectRoot, Path root, Path docs, CharsetDecoder decoder,
+                             SourceScanner scanner, ScanResult result) throws MojoExecutionException {
+        if (!Files.isDirectory(root)) {
+            return;
         }
-        int[] removed = {0};
         Path current = root;
         try (Stream<Path> paths = Files.walk(root)) {
             Iterator<Path> sources = paths.filter(path -> Files.isRegularFile(path)
                     && path.getFileName().toString().endsWith(".java")).sorted().iterator();
             while (sources.hasNext()) {
                 current = sources.next();
+                if (!result.files.add(current)) {
+                    continue;
+                }
                 String file = displayPath(projectRoot, current);
-                String source = encoding.newDecoder().decode(ByteBuffer.wrap(Files.readAllBytes(current))).toString();
+                String source = decoder.decode(ByteBuffer.wrap(Files.readAllBytes(current))).toString();
                 scanner.scan(source, (line, entry) -> {
                     String message = file + ":" + line + ": " + entry.qualifiedName
                             + (entry.removed ? " was removed" : " was deprecated") + " in " + entry.since
                             + " | How to migrate: " + entry.replacement
                             + " | Read: " + displayPath(projectRoot, docs) + "/" + entry.anchor;
                     if (entry.removed) {
-                        removed[0]++;
+                        result.removed++;
                         getLog().error(message);
                     } else {
                         getLog().warn(message);
@@ -129,7 +149,11 @@ public class UltiToolsCheckMigrationMojo extends AbstractMojo {
         } catch (IOException | UncheckedIOException e) {
             throw new MojoExecutionException("Could not scan Java sources at " + displayPath(projectRoot, current), e);
         }
-        return removed[0];
+    }
+
+    private static final class ScanResult {
+        private final Set<Path> files = new HashSet<>();
+        private int removed;
     }
 
     private static String displayPath(Path projectRoot, Path path) {

@@ -9,11 +9,14 @@ String version = 'fixture-' + scenario
 String removed = 'old.framework.LegacyType'
 String deprecatedClass = 'old.framework.OldType'
 String deprecatedAnnotation = 'old.framework.OldMark'
-String removedDiagnostic = 'src/main/java/example/Sample.java:2: ' + removed +
+String mainRoot = scenario == 'migration-custom-roots' ? 'custom/main' : 'src/main/java'
+String testRoot = scenario == 'migration-custom-roots' ? 'custom/test' : 'src/test/java'
+String removedDiagnostic = mainRoot + '/example/Sample.java:2: ' + removed +
         ' was removed in 7.0.0 | How to migrate: Use NewType | Read: target/ultitools-docs/migration/api.md#legacy'
-String deprecatedClassDiagnostic = 'src/test/java/example/ExampleTest.java:2: ' + deprecatedClass +
+String deprecatedTypeHint = deprecatedClass +
         ' was deprecated in 7.1.0 | How to migrate: Use NewType | Read: target/ultitools-docs/migration/api.md#type'
-String deprecatedAnnotationDiagnostic = 'src/test/java/example/ExampleTest.java:3: ' + deprecatedAnnotation +
+String deprecatedClassDiagnostic = testRoot + '/example/ExampleTest.java:2: ' + deprecatedTypeHint
+String deprecatedAnnotationDiagnostic = testRoot + '/example/ExampleTest.java:4: ' + deprecatedAnnotation +
         ' was deprecated in 7.1.0 | How to migrate: Use @NewMark | Read: target/ultitools-docs/migration/api.md#mark'
 
 if (stage == 'setup') {
@@ -31,7 +34,8 @@ if (stage == 'setup') {
     def files = [(anchorPath): '# Fixture migration reference\n']
     if (scenario != 'migration-no-table') {
         files[tablePath] = JsonOutput.toJson([
-            formatVersion: scenario == 'migration-unknown-format' ? 2 : 1, migrations: entries
+            formatVersion: scenario == 'migration-unknown-format' ? 2 : 1,
+            migrations: scenario == 'migration-no-type-rows' ? entries.findAll { it.kind in ['method', 'config-key'] } : entries
         ])
     }
     files['index.json'] = JsonOutput.toJson([
@@ -52,10 +56,10 @@ if (stage == 'setup') {
             jar.closeEntry()
         }
     }
-    def write = { String path, String source ->
+    def write = { String path, String source, String encoding = 'UTF-8' ->
         def file = new File(basedir, path)
         file.parentFile.mkdirs()
-        file.setText(source, 'UTF-8')
+        file.setText(source, encoding)
     }
     def clean = '''\
 package example;
@@ -70,11 +74,16 @@ class Sample {
     int oldKey, LegacyType;
 }
 '''
-    write('src/main/java/example/Sample.java', scenario in ['migration-clean', 'migration-deprecated'] ? clean :
-            'package example;\nimport ' + removed + ';\nclass Sample {}\n')
-    if (scenario == 'migration-deprecated') {
-        write('src/test/java/example/ExampleTest.java',
-                'package example;\nimport ' + deprecatedClass + ';\n@OldMark\nclass ExampleTest {}\n')
+    String mainSource = mainRoot + '/example/Sample.java'
+    if (scenario == 'migration-default-encoding') {
+        write(mainSource, '// \u4e2d\u6587\nimport ' + deprecatedClass + ';\nclass Sample {}\n', 'GBK')
+    } else {
+        write(mainSource, scenario in ['migration-clean', 'migration-deprecated'] ? clean :
+                'package example;\nimport ' + removed + ';\nclass Sample {}\n')
+    }
+    if (scenario in ['migration-deprecated', 'migration-custom-roots']) {
+        write(testRoot + '/example/ExampleTest.java',
+                'package example;\nimport ' + deprecatedClass + ';\nimport old.framework.*;\n@OldMark\nclass ExampleTest {}\n')
     }
     return true
 }
@@ -103,11 +112,25 @@ switch (scenario) {
         assert log.count('[INFO] No embedded UltiTools migration table in UltiTools-API:' + version) == 1
         break
     case 'migration-clean':
-        assert !log.contains('skipping UltiTools migration check')
+        assert log.contains('[INFO] Checked 1 Java file(s) against 3 class/annotation migration row(s)')
+        break
+    case 'migration-default-encoding':
+        assert log.count('[WARNING] ' + mainRoot + '/example/Sample.java:2: ' + deprecatedTypeHint) == 1
+        assert log.contains('[INFO] Checked 1 Java file(s) against 3 class/annotation migration row(s)')
+        break
+    case 'migration-custom-roots':
+        assert log.count('[ERROR] ' + removedDiagnostic) == 1
+        assert log.count('[WARNING] ' + deprecatedClassDiagnostic) == 1
+        assert log.count('[WARNING] ' + deprecatedAnnotationDiagnostic) == 1
+        assert log.contains('[INFO] Checked 2 Java file(s) against 3 class/annotation migration row(s)')
+        break
+    case 'migration-no-type-rows':
+        assert log.contains('[INFO] Checked 0 Java file(s) against 0 class/annotation migration row(s)')
         break
     default:
         assert false : 'Unknown migration scenario: ' + scenario
 }
 def diagnostics = log.readLines().findAll { it.contains(' | How to migrate: ') }
-assert diagnostics.size() == (['migration-removed': 1, 'migration-deprecated': 2][scenario] ?: 0)
+assert diagnostics.size() == (['migration-removed': 1, 'migration-deprecated': 2,
+        'migration-default-encoding': 1, 'migration-custom-roots': 3][scenario] ?: 0)
 return true
