@@ -17,7 +17,9 @@ Add `com.ultikits:ultitools-maven-plugin` (2.1.0 or later) to your project's bui
 mvn ultitools:docs
 ```
 
-The goal reads the resolved `com.ultikits:UltiTools-API` JAR and extracts the files listed in its documentation index. It writes the framework's Maven version to `target/ultitools-docs/VERSION`. If the project also depends on `com.ultikits:ultitools-testkit` (including in test scope), its bundle is extracted under `target/ultitools-docs/testkit/`. Older JARs with no bundle are reported without failing the build.
+The goal reads the documentation bundle in the resolved `com.ultikits:UltiTools-API` JAR and writes the framework's Maven version to `target/ultitools-docs/VERSION`. If the project also depends on `com.ultikits:ultitools-testkit` (including in test scope), its bundle is extracted under `target/ultitools-docs/testkit/`. Older JARs with no bundle are reported without failing the build.
+
+For `formatVersion: 1`, the goal extracts only the files listed in the index. If the format is a newer integer version, the goal warns and recommends upgrading the Maven plugin, but copies all files under `META-INF/ultitools-docs/` as-is without interpreting the file list or copying directory entries. It still rejects unsafe paths and writes `VERSION` as usual. A missing, non-integer, or less-than-one `formatVersion` causes a warning and skips that bundle. The same rules apply to the framework and testkit bundles.
 
 The goal owns the entire `target/ultitools-docs/` directory. It prepares the next output in a temporary directory under the build directory before replacing the old output. No `clean` is needed when switching versions: old pages, testkit files, and guides not produced by the current run are removed. If no framework JAR is resolved, the goal removes the previous output without generating a new directory. If generation or replacement fails, the goal warns instead of failing the build or publishing a partial directory.
 

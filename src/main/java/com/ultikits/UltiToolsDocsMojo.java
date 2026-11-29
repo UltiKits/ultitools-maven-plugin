@@ -110,6 +110,7 @@ public class UltiToolsDocsMojo extends AbstractMojo {
             return;
         }
         try (BundleReader reader = bundle.get()) {
+            reader.formatWarning().ifPresent(warning -> getLog().warn(coordinate + ": " + warning));
             reader.copyTo(output);
         } catch (IOException e) {
             throw new IOException("Could not extract the UltiTools documentation bundle from " + coordinate
