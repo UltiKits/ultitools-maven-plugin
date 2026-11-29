@@ -52,7 +52,7 @@ public class UltiToolsDocsMojo extends AbstractMojo {
         if (skip) {
             return;
         }
-        Artifact framework = resolvedJar("UltiTools-API");
+        Artifact framework = ResolvedArtifacts.jar(project, "UltiTools-API");
         Path output = buildDirectory.toPath().resolve("ultitools-docs");
         try {
             if (framework == null) {
@@ -70,7 +70,7 @@ public class UltiToolsDocsMojo extends AbstractMojo {
         // A timestamped SNAPSHOT still uses the base version for both the guide URL and the cache.
         String version = framework.getBaseVersion();
         copyBundle(framework, output);
-        Artifact testkit = resolvedJar("ultitools-testkit");
+        Artifact testkit = ResolvedArtifacts.jar(project, "ultitools-testkit");
         if (testkit != null) {
             copyBundle(testkit, output.resolve("testkit"));
         }
@@ -83,17 +83,6 @@ public class UltiToolsDocsMojo extends AbstractMojo {
                     settings.isOffline() || session.getRequest().isOffline(),
                     session.getRequest().isUpdateSnapshots(), getLog());
         }
-    }
-
-    private Artifact resolvedJar(String artifactId) {
-        for (Artifact artifact : project.getArtifacts()) {
-            if ("com.ultikits".equals(artifact.getGroupId()) && artifactId.equals(artifact.getArtifactId())
-                    && "jar".equals(artifact.getType()) && !artifact.hasClassifier()
-                    && artifact.getFile() != null && artifact.getFile().isFile()) {
-                return artifact;
-            }
-        }
-        return null;
     }
 
     private void copyBundle(Artifact artifact, Path output) throws IOException {

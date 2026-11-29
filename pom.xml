@@ -132,6 +132,7 @@
                     <postBuildHookScript>verify</postBuildHookScript>
                     <scriptVariables>
                         <docsFixtureHooks>${project.basedir}/src/it/support/docs-fixture-hooks.groovy</docsFixtureHooks>
+                        <migrationFixtureHooks>${project.basedir}/src/it/support/migration-fixture-hooks.groovy</migrationFixtureHooks>
                     </scriptVariables>
                     <streamLogs>false</streamLogs>
                     <showErrors>true</showErrors>
