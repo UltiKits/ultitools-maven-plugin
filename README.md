@@ -38,10 +38,18 @@ The goal is opt-in. To run it as part of the build, add an execution with `<goal
 
 ## Checking an upgrade with `ultitools:check-migration`
 
-After changing the framework dependency in your POM, run:
+This goal requires plugin version 2.1.0 or later. Until 2.1.0 is released, install the plugin from source and use `2.1.0-SNAPSHOT` in place of `2.1.0` below.
+
+After changing the framework dependency in your POM, run the check. If your POM's build plugins declare `com.ultikits:ultitools-maven-plugin` (2.1.0 or later), use the short command:
 
 ```bash
 mvn ultitools:check-migration
+```
+
+Without that declaration, Maven cannot resolve the `ultitools` prefix by default. Use the full plugin coordinates instead:
+
+```bash
+mvn com.ultikits:ultitools-maven-plugin:2.1.0:check-migration
 ```
 
 To include the check in your build, add an execution with `<goal>check-migration</goal>` to the plugin. Its default phase is `process-sources`. The check reads `migration/migrations.json` from the documentation bundle in the resolved `com.ultikits:UltiTools-API` JAR. It does not require `ultitools:docs` or fetch anything itself; Maven still resolves dependencies as usual. Older JARs with no migration table are reported without failing the build. An unsupported table format warns and skips the check.
@@ -52,7 +60,7 @@ Explicit imports of old types and fully qualified references match directly. A s
 
 The check ignores comments, character and string literals, and text blocks. It uses source spellings and package/import declarations, not Java symbol resolution: it does not resolve local shadowing or wildcard ambiguity, translate Unicode escapes, or rewrite sources. It skips `method` and `config-key` rows.
 
-Removed APIs fail the build; deprecated APIs only warn. Each diagnostic gives `file:line`, the replacement and a link target such as `target/ultitools-docs/migration/7.0.md#old-type`. To extract the referenced pages, run `mvn ultitools:docs -Dultitools.docs.downloadGuide=false` separately.
+Removed APIs fail the build; deprecated APIs only warn. Each diagnostic gives `file:line`, the replacement and a link target such as `target/ultitools-docs/migration/7.0.md#old-type`. To extract the referenced pages, run `mvn ultitools:docs -Dultitools.docs.downloadGuide=false` separately, or replace `ultitools:docs` with `com.ultikits:ultitools-maven-plugin:2.1.0:docs` if your POM does not declare the plugin.
 
 | Parameter | Property | Default | Meaning |
 |---|---|---|---|
