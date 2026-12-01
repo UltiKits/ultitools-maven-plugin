@@ -2,7 +2,7 @@
 
 Maven plugin for UltiTools module developers.
 
-Version 2.0.0 talks only to the new UltiCloud backend (`/v1` API at `https://api.ultikits.com`). It does not work with the retired panel backend that 1.0.0 used, and 1.0.0 does not work with UltiCloud; see [Upgrading from 1.x](#upgrading-from-1x).
+Since version 2.0.0, the plugin talks only to the new UltiCloud backend (`/v1` API at `https://api.ultikits.com`). It does not work with the retired panel backend that 1.0.0 used, and 1.0.0 does not work with UltiCloud; see [Upgrading from 1.x](#upgrading-from-1x).
 
 - `ultitools:deploy` publishes the built module JAR to **UltiCloud** with a developer key.
 - `ultitools:withdraw` and `ultitools:delete-module` withdraw a version or delete a module; explicit goals only, never part of a build lifecycle.
@@ -38,7 +38,7 @@ The goal is opt-in. To run it as part of the build, add an execution with `<goal
 
 ## Checking an upgrade with `ultitools:check-migration`
 
-This goal requires plugin version 2.1.0 or later. Until 2.1.0 is released, install the plugin from source and use `2.1.0-SNAPSHOT` in place of `2.1.0` below.
+This goal requires plugin version 2.1.0 or later.
 
 After changing the framework dependency in your POM, run the check. If your POM's build plugins declare `com.ultikits:ultitools-maven-plugin` (2.1.0 or later), use the short command:
 
@@ -74,7 +74,7 @@ Removed APIs fail the build; deprecated APIs only warn. Each diagnostic gives `f
     <plugin>
       <groupId>com.ultikits</groupId>
       <artifactId>ultitools-maven-plugin</artifactId>
-      <version>2.0.0</version>
+      <version>2.1.0</version>
       <configuration>
         <!-- Required: the module identifier on UltiCloud -->
         <identifyString>my-module</identifyString>
@@ -171,7 +171,7 @@ mvn ultitools:delete-module -Dultitools.confirm=my-module
 
 ## Upgrading from 1.x
 
-- Set the plugin `<version>` to `2.0.0`. This is a breaking release: 2.0.0 only talks to UltiCloud.
+- Set the plugin `<version>` to `2.1.0`. The breaking change was introduced in 2.0.0: the plugin only talks to UltiCloud.
 - The old access tokens no longer work. Create a developer key in the developer center and put it in `ULTIKITS_TOKEN` (or the first line of `accessKeyFile`).
 - `name` and `shortDescription` are now optional. Creating a module and synchronising its name and short description need a **manage**-scoped developer key.
 - When `name` or `shortDescription` is configured, every deploy sets the values on UltiCloud to the ones in `pom.xml`, overwriting edits made in the web developer center (as 1.x did). Leave both out if you do not want this.
@@ -184,6 +184,6 @@ mvn ultitools:delete-module -Dultitools.confirm=my-module
 mvn -B -ntp -Dgpg.skip=true verify
 ```
 
-Between releases the `master` branch carries the next version as `-SNAPSHOT`; a release commit sets the final version (`2.0.0` now). Releases are published to Maven Central through the Sonatype Central Portal (`central-publishing-maven-plugin`, server id `ultikits-sonatype`). GPG signing runs only in the `release` profile, so `mvn -P release clean deploy` needs the signing key and Central Portal credentials; ordinary builds need neither. That deploy stops at a validated, unpublished Portal deployment (`autoPublish` is `false`): the plugin JAR from that same build is smoke-tested, then the deployment is published in the Portal, so the bytes on Central are the bytes that were tested.
+Between releases the `master` branch carries the next version as `-SNAPSHOT`; a release commit sets the final version (`2.1.0` now). Releases are published to Maven Central through the Sonatype Central Portal (`central-publishing-maven-plugin`, server id `ultikits-sonatype`). GPG signing runs only in the `release` profile, so `mvn -P release clean deploy` needs the signing key and Central Portal credentials; ordinary builds need neither. That deploy stops at a validated, unpublished Portal deployment (`autoPublish` is `false`): the plugin JAR from that same build is smoke-tested, then the deployment is published in the Portal, so the bytes on Central are the bytes that were tested.
 
 HTTP goes through Apache HttpClient 5 (`HttpURLConnection` cannot send PATCH). The tests replay the UltiCloud developer-client contract fixtures copied into `src/test/resources/ulticloud/developer-client/1.1.0/` against a local stub server; no network access is needed. Refresh the copy with `scripts/sync-contract.sh <ulticloud>/packages/contracts/generated/rest-v1/developer-client/1.1.0`, which verifies every file against `MANIFEST.json`.
