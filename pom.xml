@@ -4,9 +4,9 @@
     <groupId>com.ultikits</groupId>
     <artifactId>ultitools-maven-plugin</artifactId>
     <packaging>maven-plugin</packaging>
-    <version>2.1.0-SNAPSHOT</version>
-    <name>UltiTools Deploy Tool</name>
-    <description>This project help you develop and test your UltiTools plugins easily!</description>
+    <version>2.1.0</version>
+    <name>UltiTools Maven Plugin</name>
+    <description>Publishes UltiTools modules to UltiCloud, extracts version-matched UltiTools developer docs and checks sources for removed UltiTools APIs.</description>
 
     <url>https://github.com/UltiKits/ultitools-maven-plugin</url>
     <properties>
@@ -17,7 +17,7 @@
              the build time, so rebuilding a commit with the same JDK gives byte-identical JARs and the
              JAR published from a release build can be compared with the accepted one by SHA-256. Set it
              to the release commit's date (UTC) whenever the release commit changes the version. -->
-        <project.build.outputTimestamp>2026-11-06T14:43:06Z</project.build.outputTimestamp>
+        <project.build.outputTimestamp>2026-12-01T09:53:12Z</project.build.outputTimestamp>
     </properties>
     <licenses>
         <license>
