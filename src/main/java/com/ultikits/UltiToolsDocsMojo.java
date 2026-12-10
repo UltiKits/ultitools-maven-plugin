@@ -6,6 +6,7 @@ import com.ultikits.docs.GuideCache;
 import org.apache.maven.artifact.Artifact;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.AbstractMojo;
+import org.apache.maven.plugin.descriptor.PluginDescriptor;
 import org.apache.maven.plugins.annotations.LifecyclePhase;
 import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
@@ -31,6 +32,9 @@ public class UltiToolsDocsMojo extends AbstractMojo {
 
     @Parameter(defaultValue = "${session}", readonly = true, required = true)
     private MavenSession session;
+
+    @Parameter(defaultValue = "${plugin}", readonly = true, required = true)
+    private PluginDescriptor pluginDescriptor;
 
     @Parameter(defaultValue = "${settings}", readonly = true, required = true)
     private Settings settings;
@@ -79,9 +83,16 @@ public class UltiToolsDocsMojo extends AbstractMojo {
         if (downloadGuide) {
             // Maven's effective local repository also honours -Dmaven.repo.local.
             Path repository = Paths.get(session.getLocalRepository().getBasedir());
-            new GuideCache(Clock.systemUTC()).copyGuide(repository, output, version, docsSiteUrl,
+            new GuideCache(Clock.systemUTC(), this::firstOfflineWarning).copyGuide(repository, output, version, docsSiteUrl,
                     settings.isOffline() || session.getRequest().isOffline(),
                     session.getRequest().isUpdateSnapshots(), getLog());
+        }
+    }
+
+    private boolean firstOfflineWarning() {
+        synchronized (session.getRequest()) {
+            return session.getPluginContext(pluginDescriptor, session.getTopLevelProject())
+                    .putIfAbsent("ultitools.docs.offlineWarning", Boolean.TRUE) == null;
         }
     }
 
@@ -100,6 +111,7 @@ public class UltiToolsDocsMojo extends AbstractMojo {
         }
         try (BundleReader reader = bundle.get()) {
             reader.formatWarning().ifPresent(warning -> getLog().warn(coordinate + ": " + warning));
+            reader.versionWarning(artifact.getBaseVersion()).ifPresent(warning -> getLog().warn(coordinate + ": " + warning));
             reader.copyTo(output);
         } catch (IOException e) {
             throw new IOException("Could not extract the UltiTools documentation bundle from " + coordinate

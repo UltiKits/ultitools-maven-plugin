@@ -2,9 +2,12 @@ package com.ultikits.docs;
 
 import com.ultikits.ulticloud.RecordingLog;
 import com.ultikits.ulticloud.StubServer;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
 import junit.framework.TestCase;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -13,6 +16,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collections;
+import java.util.stream.Stream;
 
 public class GuideCacheTest extends TestCase {
     private static final String SNAPSHOT = "7.1.0-SNAPSHOT";
@@ -51,7 +56,7 @@ public class GuideCacheTest extends TestCase {
 
     public void testExpiredSnapshotRefreshesAndResetsTtl() throws IOException {
         seed(SNAPSHOT, NOW.minus(Duration.ofHours(24)).minusSeconds(1));
-        server.on("GET", route(SNAPSHOT), 200, "new");
+        textReply(SNAPSHOT, "new");
         run(SNAPSHOT, false, false);
         assertFetchedSnapshot();
         run(SNAPSHOT, false, false);
@@ -60,7 +65,7 @@ public class GuideCacheTest extends TestCase {
 
     public void testUpdateSnapshotsRefreshesFreshSnapshot() throws IOException {
         seed(SNAPSHOT, NOW);
-        server.on("GET", route(SNAPSHOT), 200, "new");
+        textReply(SNAPSHOT, "new");
         run(SNAPSHOT, false, true);
         assertFetchedSnapshot();
     }
@@ -113,7 +118,7 @@ public class GuideCacheTest extends TestCase {
         for (String version : new String[] {RELEASE, SNAPSHOT}) {
             int before = server.requests().size();
             server.on("GET", route(version), 503, "unavailable");
-            server.on("GET", route(version), 200, "guide for " + version);
+            textReply(version, "guide for " + version);
 
             run(version, false, false);
             assertTrue("The failed download should leave a marker for " + version,
@@ -157,6 +162,103 @@ public class GuideCacheTest extends TestCase {
         run(SNAPSHOT, true, true);
         assertEquals(0, server.requests().size());
         assertEquals("old", read(output.resolve("guide/llms-full.txt")));
+    }
+
+    public void testNonTextResponseIsNotCached() {
+        server.on("GET", route(RELEASE), 200, "{\"not\":\"a guide\"}");
+        run(RELEASE, false, false);
+        assertEquals(1, server.requests().size());
+        assertTrue(log.all(), log.all().contains("Content-Type"));
+        assertFalse(Files.exists(cached(RELEASE)));
+        assertFalse(Files.exists(output.resolve("guide/llms-full.txt")));
+    }
+
+    public void testRedirectIsNotFollowed() {
+        server.on("GET", route(RELEASE), 302, "redirect", Collections.singletonMap("Location", "/other"));
+        run(RELEASE, false, false);
+        assertEquals(1, server.requests().size());
+        assertTrue(log.all(), log.all().contains("HTTP 302"));
+        assertFalse(Files.exists(cached(RELEASE)));
+    }
+
+    public void testTruncatedRefreshKeepsCacheWithoutTemporaryFiles() throws IOException {
+        seed(SNAPSHOT, NOW.minus(Duration.ofDays(2)));
+        serveSnapshot(exchange -> {
+            exchange.getResponseHeaders().set("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(200, 5);
+            try {
+                exchange.getResponseBody().write('x');
+            } finally {
+                exchange.close();
+            }
+        });
+        assertEquals("old", read(cached(SNAPSHOT)));
+        assertEquals("old", read(output.resolve("guide/llms-full.txt")));
+        assertEquals(1L, logCount("WARN"));
+        try (Stream<Path> files = Files.list(cached(SNAPSHOT).getParent())) {
+            assertFalse(files.anyMatch(path -> path.toString().endsWith(".tmp")));
+        }
+    }
+
+    public void testTricklingResponseExceedsTotalDownloadDeadline() throws IOException {
+        seed(SNAPSHOT, NOW.minus(Duration.ofDays(2)));
+        serveSnapshot(exchange -> {
+            exchange.getResponseHeaders().set("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(200, 13);
+            try {
+                for (int sent = 0; sent < 13; sent++) {
+                    if (sent > 0) {
+                        Thread.sleep(1000);
+                    }
+                    exchange.getResponseBody().write('x');
+                    exchange.getResponseBody().flush();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                exchange.close();
+            }
+        });
+        assertEquals("old", read(cached(SNAPSHOT)));
+        assertEquals("old", read(output.resolve("guide/llms-full.txt")));
+        assertTrue(log.all(), log.all().contains("download deadline"));
+    }
+
+    public void testRefreshSweepsOnlyExpiredGuideTemporaryFiles() throws IOException {
+        Path directory = Files.createDirectories(cached(RELEASE).getParent());
+        Path download = Files.createFile(directory.resolve("guide-stale.tmp"));
+        Path marker = Files.createFile(directory.resolve("guide-failure-stale.tmp"));
+        Path fresh = Files.createFile(directory.resolve("guide-fresh.tmp"));
+        Path other = Files.createFile(directory.resolve("unrelated.tmp"));
+        FileTime expired = FileTime.from(NOW.minus(Duration.ofHours(2)));
+        for (Path path : new Path[] {download, marker, other}) {
+            Files.setLastModifiedTime(path, expired);
+        }
+        Files.setLastModifiedTime(fresh, FileTime.from(NOW.minus(Duration.ofHours(1))));
+        textReply(RELEASE, "new");
+        run(RELEASE, false, false);
+        assertEquals("new", read(cached(RELEASE)));
+        assertFalse(Files.exists(download));
+        assertFalse(Files.exists(marker));
+        assertTrue(Files.exists(fresh));
+        assertTrue(Files.exists(other));
+    }
+
+    private void textReply(String version, String body) {
+        server.on("GET", route(version), 200, body,
+                Collections.singletonMap("Content-Type", "Text/Markdown; charset=UTF-8"));
+    }
+
+    private void serveSnapshot(HttpHandler handler) throws IOException {
+        HttpServer http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        http.createContext(route(SNAPSHOT), handler);
+        http.start();
+        try {
+            guide.copyGuide(repository, output, SNAPSHOT, "http://127.0.0.1:" + http.getAddress().getPort(),
+                    false, false, log);
+        } finally {
+            http.stop(0);
+        }
     }
 
     private void assertFetchedSnapshot() throws IOException {

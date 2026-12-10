@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copy the UltiCloud developer-client contract export (schemas, fixtures,
 # DEVELOPER-CLIENT.md, MANIFEST.json) into the test resources and verify every
-# file against the SHA-256 recorded in MANIFEST.json.
+# file against MANIFEST.json and the manifest against upstream RELEASES.json.
 #
 # Usage: scripts/sync-contract.sh <ulticloud>/packages/contracts/generated/rest-v1/developer-client/1.1.0
 #
@@ -24,15 +24,19 @@ version="$(basename "$src")"
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 dest="$repo_root/src/test/resources/ulticloud/developer-client/$version"
 
-rm -rf "$dest"
-mkdir -p "$dest"
-cp -R "$src/." "$dest/"
-
-# MANIFEST.json lists each file with its sha256; check every one.
-python3 - "$dest" <<'PY'
-import hashlib, json, os, sys
-dest = sys.argv[1]
-manifest = json.load(open(os.path.join(dest, "MANIFEST.json"), encoding="utf-8"))
+python3 - "$src" "$version" <<'PY'
+import hashlib, json, pathlib, sys
+source = pathlib.Path(sys.argv[1])
+version = sys.argv[2]
+try:
+    releases = json.loads((source.parent / "RELEASES.json").read_text(encoding="utf-8"))
+    expected = releases["frozen"][version]
+except (OSError, ValueError, TypeError, KeyError) as error:
+    sys.exit(f"error: could not read frozen manifest hash for {version} from upstream RELEASES.json: {error}")
+manifest_bytes = (source / "MANIFEST.json").read_bytes()
+if hashlib.sha256(manifest_bytes).hexdigest() != expected:
+    sys.exit(f"error: MANIFEST.json SHA256 mismatch for {version} against upstream RELEASES.json")
+manifest = json.loads(manifest_bytes)
 files = manifest["files"] if isinstance(manifest, dict) and "files" in manifest else manifest
 entries = files.items() if isinstance(files, dict) else ((f["path"], f["sha256"]) for f in files)
 bad = 0
@@ -40,7 +44,7 @@ count = 0
 for path, digest in entries:
     if isinstance(digest, dict):
         digest = digest["sha256"]
-    with open(os.path.join(dest, path), "rb") as fh:
+    with (source / path).open("rb") as fh:
         actual = hashlib.sha256(fh.read()).hexdigest()
     count += 1
     if actual != digest:
@@ -50,3 +54,7 @@ if bad:
     sys.exit(1)
 print("verified %d files against MANIFEST.json" % count)
 PY
+
+rm -rf "$dest"
+mkdir -p "$dest"
+cp -R "$src/." "$dest/"

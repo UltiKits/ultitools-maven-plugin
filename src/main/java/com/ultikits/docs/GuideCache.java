@@ -4,17 +4,28 @@ import org.apache.maven.plugin.logging.Log;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
 /** Best-effort, version-keyed cache of the full English guide. */
@@ -23,12 +34,29 @@ public final class GuideCache {
     private static final String FAILURE_MARKER = GUIDE + ".failure";
     private static final Duration SNAPSHOT_TTL = Duration.ofHours(24);
     private static final Duration FAILURE_TTL = Duration.ofHours(24);
+    private static final Duration TEMPORARY_TTL = Duration.ofHours(1);
+    private static final int DOWNLOAD_TIMEOUT_SECONDS = 10;
     private static final Pattern VERSION_SEGMENT = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._+\\-]*");
+    private static final Pattern TEXT_MEDIA_TYPE = Pattern.compile("text/[a-z0-9!#$%&'*+.^_`|~-]+",
+            Pattern.CASE_INSENSITIVE);
 
     private final Clock clock;
+    private final BooleanSupplier warnOffline;
 
     public GuideCache(Clock clock) {
+        this(clock, () -> true);
+    }
+
+    /**
+     * Creates a guide cache with caller-controlled suppression of repeated offline cache-miss warnings.
+     *
+     * @param clock clock used for cache age and timestamps
+     * @param warnOffline returns whether to log an offline cache miss when one occurs
+     * @since 7.7.0
+     */
+    public GuideCache(Clock clock, BooleanSupplier warnOffline) {
         this.clock = clock;
+        this.warnOffline = warnOffline;
     }
 
     /** Copies a cached or downloaded guide. Failure to fetch the guide never fails the build. */
@@ -42,7 +70,9 @@ public final class GuideCache {
         try {
             boolean exists = Files.isRegularFile(cached);
             if (offline && !exists) {
-                log.warn("Maven is offline and there is no cached UltiTools guide for " + version);
+                if (warnOffline.getAsBoolean()) {
+                    log.warn("Maven is offline and there is no cached UltiTools guide for " + version);
+                }
                 return;
             }
             if (!offline && (!exists || needsRefresh(cached, version, updateSnapshots))) {
@@ -58,6 +88,7 @@ public final class GuideCache {
 
     private boolean refreshGuide(Path cached, String site, String version, boolean hasGuide,
                                  boolean forceRetry, Log log) {
+        sweepTemporaryFiles(cached.getParent(), log);
         Path marker = cached.resolveSibling(FAILURE_MARKER);
         String fallback = hasGuide ? "; using the cached guide" : "";
         String failure = forceRetry ? null : readRecentFailure(marker, log);
@@ -86,6 +117,25 @@ public final class GuideCache {
             log.debug("Could not remove the UltiTools guide failure marker", e);
         }
         return true;
+    }
+
+    private void sweepTemporaryFiles(Path directory, Log log) {
+        Instant cutoff = clock.instant().minus(TEMPORARY_TTL);
+        try (DirectoryStream<Path> paths = Files.newDirectoryStream(directory, "guide-*.tmp")) {
+            for (Path path : paths) {
+                try {
+                    if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+                            && Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toInstant().isBefore(cutoff)) {
+                        Files.deleteIfExists(path);
+                    }
+                } catch (IOException failure) {
+                    log.debug("Could not clean up an abandoned UltiTools guide temporary file", failure);
+                }
+            }
+        } catch (NoSuchFileException ignored) {
+        } catch (IOException failure) {
+            log.debug("Could not inspect the UltiTools guide cache for abandoned temporary files", failure);
+        }
     }
 
     private String readRecentFailure(Path marker, Log log) {
@@ -139,8 +189,39 @@ public final class GuideCache {
             throw new IOException("docsSiteUrl must be an HTTP(S) base URL without credentials, query or fragment");
         }
         String path = "/v" + version + "/" + GUIDE;
-        HttpURLConnection request = (HttpURLConnection) URI.create(site.replaceFirst("/+$", "") + path)
-                .toURL().openConnection();
+        URI url = URI.create(site.replaceFirst("/+$", "") + path);
+        Files.createDirectories(cached.getParent());
+        Path temporary = Files.createTempFile(cached.getParent(), "guide-", ".tmp");
+        FutureTask<Void> transfer = new FutureTask<>(() -> {
+            fetch(url, path, temporary);
+            return null;
+        });
+        Thread worker = new Thread(transfer, "ultitools-guide-download");
+        worker.setDaemon(true);
+        try {
+            worker.start();
+            transfer.get(DOWNLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            Files.setLastModifiedTime(temporary, FileTime.from(clock.instant()));
+            replaceCacheFile(temporary, cached);
+        } catch (TimeoutException failure) {
+            throw new IOException("Exceeded the " + DOWNLOAD_TIMEOUT_SECONDS + " second guide download deadline", failure);
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Guide download interrupted", failure);
+        } catch (ExecutionException failure) {
+            Throwable cause = failure.getCause();
+            if (cause instanceof IOException) {
+                throw (IOException) cause;
+            }
+            throw new IOException("Could not read the guide response", cause);
+        } finally {
+            transfer.cancel(true);
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private static void fetch(URI url, String path, Path temporary) throws IOException {
+        HttpURLConnection request = (HttpURLConnection) url.toURL().openConnection();
         request.setConnectTimeout(3000);
         request.setReadTimeout(5000);
         request.setInstanceFollowRedirects(false);
@@ -149,20 +230,29 @@ public final class GuideCache {
             if (status != HttpURLConnection.HTTP_OK) {
                 throw new IOException("HTTP " + status + " for " + path);
             }
-            Files.createDirectories(cached.getParent());
-            Path temporary = Files.createTempFile(cached.getParent(), "guide-", ".tmp");
-            try {
-                try (InputStream in = request.getInputStream()) {
-                    long bytes = Files.copy(in, temporary, StandardCopyOption.REPLACE_EXISTING);
-                    long expected = request.getContentLengthLong();
-                    if (bytes == 0 || (expected >= 0 && bytes != expected)) {
-                        throw new IOException("Incomplete guide response");
+            String contentType = request.getContentType();
+            if (contentType == null || !TEXT_MEDIA_TYPE.matcher(contentType.split(";", 2)[0].trim()).matches()) {
+                throw new IOException("Guide response has a missing or non-text Content-Type");
+            }
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedIOException("Guide download cancelled");
+            }
+            long bytes = 0;
+            try (InputStream input = request.getInputStream();
+                 OutputStream output = Files.newOutputStream(temporary, StandardOpenOption.WRITE,
+                         StandardOpenOption.TRUNCATE_EXISTING)) {
+                byte[] buffer = new byte[8192];
+                for (int count; (count = input.read(buffer)) != -1; ) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new InterruptedIOException("Guide download cancelled");
                     }
+                    output.write(buffer, 0, count);
+                    bytes += count;
                 }
-                Files.setLastModifiedTime(temporary, FileTime.from(clock.instant()));
-                replaceCacheFile(temporary, cached);
-            } finally {
-                Files.deleteIfExists(temporary);
+            }
+            long expected = request.getContentLengthLong();
+            if (bytes == 0 || (expected >= 0 && bytes != expected)) {
+                throw new IOException("Incomplete guide response");
             }
         } finally {
             request.disconnect();

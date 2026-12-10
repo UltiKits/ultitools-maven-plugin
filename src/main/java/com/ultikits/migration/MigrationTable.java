@@ -51,7 +51,12 @@ public final class MigrationTable {
                 if (!"removed".equals(severity) && !"deprecated".equals(severity)) {
                     throw new IOException("Invalid severity");
                 }
-                entries.add(new Entry(field(row, "oldQualifiedName"), field(row, "oldSimpleName"),
+                String qualifiedName = field(row, "oldQualifiedName");
+                String simpleName = field(row, "oldSimpleName");
+                if (!simpleName.equals(qualifiedName.substring(qualifiedName.lastIndexOf('.') + 1))) {
+                    throw new IOException("oldSimpleName does not match the last segment of oldQualifiedName");
+                }
+                entries.add(new Entry(qualifiedName, simpleName,
                         "annotation".equals(kind), "removed".equals(severity), field(row, "replacement"),
                         field(row, "since"), field(row, "migrationAnchor")));
             } catch (IOException e) {

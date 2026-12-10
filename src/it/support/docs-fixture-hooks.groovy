@@ -86,6 +86,7 @@ if (stage == 'setup') {
             exchange.close()
         } else {
             byte[] body = guide.getBytes('UTF-8')
+            exchange.responseHeaders.set('Content-Type', 'text/plain; charset=UTF-8')
             exchange.sendResponseHeaders(200, body.length)
             exchange.responseBody.withCloseable { it.write(body) }
         }

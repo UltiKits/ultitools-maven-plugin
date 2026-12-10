@@ -6,7 +6,14 @@ import junit.framework.TestCase;
 import org.apache.maven.artifact.Artifact;
 import org.apache.maven.artifact.DefaultArtifact;
 import org.apache.maven.artifact.handler.DefaultArtifactHandler;
+import org.apache.maven.artifact.repository.MavenArtifactRepository;
+import org.apache.maven.artifact.repository.layout.DefaultRepositoryLayout;
+import org.apache.maven.execution.DefaultMavenExecutionRequest;
+import org.apache.maven.execution.DefaultMavenExecutionResult;
+import org.apache.maven.execution.MavenSession;
+import org.apache.maven.plugin.descriptor.PluginDescriptor;
 import org.apache.maven.project.MavenProject;
+import org.apache.maven.settings.Settings;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -15,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -96,6 +104,81 @@ public class BundleReaderTest extends TestCase {
         for (String path : Arrays.asList("../x", "/absolute", "C:/absolute", "nested/../x", "../invalid-directory/")) {
             assertInvalid(jar(index("2", "\"index.json\""), path), "path");
         }
+    }
+
+    public void testRejectsReservedOutputRootsAndWindowsDeviceNames() throws IOException {
+        for (String path : Arrays.asList("VERSION", "version/other", "Guide/llms-full.txt", "testkit",
+                "nested/CON.md", "PrN/example.md", "aux", "nested/NUL.txt", "COM1.md", "LPT9/file.md")) {
+            for (String format : Arrays.asList("1", "2")) {
+                assertInvalid(jar(index(format, "\"index.json\",\"" + path + "\""), path), "reserved");
+            }
+        }
+    }
+
+    public void testRejectsCaseOnlyDuplicatesAndFileDirectoryConflicts() throws IOException {
+        for (String format : Arrays.asList("1", "2")) {
+            assertInvalid(twoPaths(format, "Page.md", "page.md"), "Duplicate");
+            assertInvalid(twoPaths(format, "page", "page/child.md"), "conflicts with a directory");
+            assertInvalid(twoPaths(format, "PAGE", "page/child.md"), "conflicts with a directory");
+        }
+    }
+
+    public void testDocsWarnsOnVersionMismatchAndStillExtracts() throws Exception {
+        Path artifact = jar(index("1", "\"index.json\",\"page.md\"").replace("7.1.0-SNAPSHOT", "7.0.0"), "page.md");
+        RecordingLog log = new RecordingLog();
+        docs(artifact, folder, null, log).execute();
+        assertTrue(Files.isRegularFile(folder.resolve("ultitools-docs/page.md")));
+        assertEquals(log.all(), 1, log.lines().size());
+        assertTrue(log.all(), log.all().contains("WARN ") && log.all().contains("frameworkVersion 7.0.0")
+                && log.all().contains("7.1.0-SNAPSHOT"));
+    }
+
+    public void testOfflineCacheMissWarnsOncePerMavenSession() throws Exception {
+        Path artifact = jar(index("1", "\"index.json\""));
+        RecordingLog log = new RecordingLog();
+        MavenSession first = offlineSession();
+        docs(artifact, folder.resolve("first"), first, log).execute();
+        docs(artifact, folder.resolve("second"), first.clone(), log).execute();
+        assertEquals(log.all(), 1, log.lines().size());
+        docs(artifact, folder.resolve("third"), offlineSession(), log).execute();
+        assertEquals(log.all(), 2, log.lines().size());
+        assertTrue(log.all(), log.lines().stream().allMatch(line -> line.startsWith("WARN Maven is offline")));
+    }
+
+    private Path twoPaths(String format, String first, String second) throws IOException {
+        return jar(index(format, "\"index.json\",\"" + first + "\",\"" + second + "\""), first, second);
+    }
+
+    private MavenSession offlineSession() {
+        DefaultMavenExecutionRequest request = new DefaultMavenExecutionRequest();
+        request.setOffline(true);
+        request.setLocalRepository(new MavenArtifactRepository("local", folder.resolve("repo").toUri().toString(),
+                new DefaultRepositoryLayout(), null, null));
+        MavenProject topLevel = new MavenProject();
+        topLevel.setExecutionRoot(true);
+        MavenSession session = new MavenSession(null, request, new DefaultMavenExecutionResult(), topLevel);
+        session.setProjects(Collections.singletonList(topLevel));
+        return session;
+    }
+
+    private static UltiToolsDocsMojo docs(Path artifact, Path build, MavenSession session, RecordingLog log)
+            throws ReflectiveOperationException {
+        MavenProject project = new MavenProject();
+        project.setArtifacts(Collections.singleton(dependency("UltiTools-API", artifact)));
+        UltiToolsDocsMojo mojo = new UltiToolsDocsMojo();
+        mojo.setLog(log);
+        setParameter(mojo, "project", project);
+        setParameter(mojo, "buildDirectory", build.toFile());
+        if (session != null) {
+            PluginDescriptor descriptor = new PluginDescriptor();
+            descriptor.setGroupId("com.ultikits");
+            descriptor.setArtifactId("ultitools-maven-plugin");
+            setParameter(mojo, "session", session);
+            setParameter(mojo, "settings", new Settings());
+            setParameter(mojo, "downloadGuide", true);
+            setParameter(mojo, "pluginDescriptor", descriptor);
+        }
+        return mojo;
     }
 
     public void testInvalidFormatVersionsAreRejected() throws IOException {

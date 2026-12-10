@@ -24,11 +24,15 @@ The goal reads the documentation bundle in the resolved `com.ultikits:UltiTools-
 
 For `formatVersion: 1`, the goal extracts only the files listed in the index. If the format is a newer integer version, the goal warns and recommends upgrading the Maven plugin, but copies all files under `META-INF/ultitools-docs/` as-is without interpreting the file list or copying directory entries. It still rejects unsafe paths and writes `VERSION` as usual. A missing, non-integer, or less-than-one `formatVersion` causes a warning and skips that bundle. The same rules apply to the framework and testkit bundles.
 
+The goal also skips a bundle with a path that collides with the output's `VERSION`, `guide/` or `testkit/` names, uses a Windows reserved name, or conflicts with another path when compared case-insensitively. A mismatch between a bundle's declared `frameworkVersion` and its dependency's Maven base version warns without stopping extraction.
+
 The goal owns the entire `target/ultitools-docs/` directory. It prepares the next output in a temporary directory under the build directory before replacing the old output. No `clean` is needed when switching versions: old pages, testkit files, and guides not produced by the current run are removed. If no framework JAR is resolved, the goal removes the previous output without generating a new directory. If generation or replacement fails, the goal warns instead of failing the build or publishing a partial directory.
 
 The full English guide is downloaded from `/v<framework-version>/llms-full.txt` and copied to `target/ultitools-docs/guide/llms-full.txt`. The Maven local repository caches it at `.cache/ultitools-docs/<framework-version>/llms-full.txt`. Released versions reuse the cached guide; `-SNAPSHOT` versions refresh after 24 hours or with `-U`, falling back to the cached copy if refresh fails.
 
 A failed download warns without failing the build. For the next 24 hours, builds skip retrying that version, log the failure only at debug level, and still use any cached guide. Use `mvn -U ultitools:docs` to retry immediately, for both releases and snapshots. A successful download clears the recorded failure. Maven offline mode (`-o`) still only uses an existing guide, without reading or updating the recorded failure.
+
+Only `text/*` responses are accepted. Redirects and incomplete responses are not cached; the total download deadline is 10 seconds. A refresh removes abandoned `guide-*.tmp` files in that version's cache directory after they are more than one hour old. In offline mode, a missing guide produces at most one warning per Maven build.
 
 The goal is opt-in. To run it as part of the build, add an execution with `<goal>docs</goal>` to the plugin; its default phase is `generate-resources`.
 
@@ -55,6 +59,8 @@ mvn com.ultikits:ultitools-maven-plugin:2.1.0:check-migration
 ```
 
 To include the check in your build, add an execution with `<goal>check-migration</goal>` to the plugin. Its default phase is `process-sources`. The check reads `migration/migrations.json` from the documentation bundle in the resolved `com.ultikits:UltiTools-API` JAR. It does not require `ultitools:docs` or fetch anything itself; Maven still resolves dependencies as usual. Older JARs with no migration table (UltiTools-API before 7.1.0) are reported without failing the build, and nothing is checked. An unsupported table format warns and skips the check.
+
+The goal supports parallel builds (`mvn -T 2`). An invalid class or annotation row, including one whose `oldSimpleName` disagrees with the last segment of `oldQualifiedName`, makes the goal warn and skip the scan.
 
 The goal scans `.java` files in the Maven project's compile and test source roots (`src/main/java` and `src/test/java` by default). Missing directories are ignored. It reads sources using `project.build.sourceEncoding`, or the platform default if unset. Malformed or unmappable bytes are replaced rather than aborting the scan. The log summarizes how many files and class or annotation rows were checked, including when there are no matching row kinds to check.
 
@@ -192,4 +198,4 @@ mvn -B -ntp -Dgpg.skip=true verify
 
 Between releases the `master` branch carries the next version as `-SNAPSHOT`; a release commit sets the final version (`2.1.0` now). Releases are published to Maven Central through the Sonatype Central Portal (`central-publishing-maven-plugin`, server id `ultikits-sonatype`). GPG signing runs only in the `release` profile, so `mvn -P release clean deploy` needs the signing key and Central Portal credentials; ordinary builds need neither. That deploy stops at a validated, unpublished Portal deployment (`autoPublish` is `false`): the plugin JAR from that same build is smoke-tested, then the deployment is published in the Portal, so the bytes on Central are the bytes that were tested.
 
-HTTP goes through Apache HttpClient 5 (`HttpURLConnection` cannot send PATCH). The tests replay the UltiCloud developer-client contract fixtures copied into `src/test/resources/ulticloud/developer-client/1.1.0/` against a local stub server; no network access is needed. Refresh the copy with `scripts/sync-contract.sh <ulticloud>/packages/contracts/generated/rest-v1/developer-client/1.1.0`, which verifies every file against `MANIFEST.json`.
+UltiCloud HTTP goes through Apache HttpClient 5 (`HttpURLConnection` cannot send PATCH). The tests replay the UltiCloud developer-client contract fixtures copied into `src/test/resources/ulticloud/developer-client/1.1.0/` against a local stub server; no network access is needed. Refresh the copy with `scripts/sync-contract.sh <ulticloud>/packages/contracts/generated/rest-v1/developer-client/1.1.0`. Before replacing the copy, the script verifies `MANIFEST.json` against the sibling `RELEASES.json` in the upstream export, then verifies every listed file against the manifest.

@@ -2,11 +2,13 @@ package com.ultikits.ulticloud;
 
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import junit.framework.AssertionFailedError;
 import junit.framework.TestCase;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 
 /** The copied contract export matches its MANIFEST.json byte for byte. */
 public class ContractSyncTest extends TestCase {
@@ -24,9 +26,13 @@ public class ContractSyncTest extends TestCase {
         JSONObject files = files();
         assertTrue(files.size() > 200);
         for (String path : files.keySet()) {
-            byte[] bytes = Files.readAllBytes(new File(StubServer.contractRoot(), path).toPath());
-            assertEquals(path, files.getStr(path), UltiCloudClient.sha256Hex(bytes));
+            assertFileMatchesManifest(StubServer.contractRoot().toPath(), files, path);
         }
+    }
+
+    private static void assertFileMatchesManifest(Path root, JSONObject files, String path) throws Exception {
+        byte[] bytes = Files.readAllBytes(root.resolve(path));
+        assertEquals(path, files.getStr(path), UltiCloudClient.sha256Hex(bytes));
     }
 
     public void testNoFileOutsideTheManifest() throws Exception {
@@ -48,8 +54,23 @@ public class ContractSyncTest extends TestCase {
     public void testControlAOneByteChangeIsDetected() throws Exception {
         JSONObject files = files();
         String path = "DEVELOPER-CLIENT.md";
-        byte[] bytes = Files.readAllBytes(new File(StubServer.contractRoot(), path).toPath());
-        bytes[0] ^= 1;
-        assertFalse(files.getStr(path).equals(UltiCloudClient.sha256Hex(bytes)));
+        Path copied = Files.createTempDirectory("contract-sync-test");
+        try {
+            Path file = Files.copy(StubServer.contractRoot().toPath().resolve(path), copied.resolve(path));
+            assertFileMatchesManifest(copied, files, path);
+            byte[] bytes = Files.readAllBytes(file);
+            bytes[0] ^= 1;
+            Files.write(file, bytes);
+            try {
+                assertFileMatchesManifest(copied, files, path);
+            } catch (AssertionFailedError failure) {
+                assertTrue(failure.getMessage(), failure.getMessage().contains(path));
+                return;
+            }
+            fail("The manifest verifier accepted the modified file: " + path);
+        } finally {
+            Files.deleteIfExists(copied.resolve(path));
+            Files.delete(copied);
+        }
     }
 }
