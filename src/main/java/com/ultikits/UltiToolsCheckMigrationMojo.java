@@ -34,7 +34,7 @@ import java.util.stream.Stream;
 
 /** Checks Java sources against the resolved framework's migration table. */
 @Mojo(name = "check-migration", defaultPhase = LifecyclePhase.PROCESS_SOURCES,
-        requiresDependencyResolution = ResolutionScope.TEST)
+        requiresDependencyResolution = ResolutionScope.TEST, threadSafe = true)
 public class UltiToolsCheckMigrationMojo extends AbstractMojo {
     @Parameter(defaultValue = "${project}", readonly = true, required = true)
     private MavenProject project;

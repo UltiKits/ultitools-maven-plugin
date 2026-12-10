@@ -14,7 +14,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.jar.JarEntry;
@@ -28,15 +30,19 @@ public final class BundleReader implements AutoCloseable {
     private static final BigDecimal SUPPORTED_FORMAT = BigDecimal.ONE;
     private static final String SEGMENT = "[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*";
     private static final Pattern RELATIVE_FILE = Pattern.compile(SEGMENT + "(?:/" + SEGMENT + ")*");
+    private static final Pattern WINDOWS_DEVICE = Pattern.compile("(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\\..*)?",
+            Pattern.CASE_INSENSITIVE);
 
     private final JarFile jar;
     private final Set<String> files;
     private final BigDecimal formatVersion;
+    private final String frameworkVersion;
 
-    private BundleReader(JarFile jar, Set<String> files, BigDecimal formatVersion) {
+    private BundleReader(JarFile jar, Set<String> files, BigDecimal formatVersion, String frameworkVersion) {
         this.jar = jar;
         this.files = Collections.unmodifiableSet(files);
         this.formatVersion = formatVersion;
+        this.frameworkVersion = frameworkVersion;
     }
 
     /** Returns empty for a JAR without an index. The caller owns any returned reader. */
@@ -50,11 +56,14 @@ public final class BundleReader implements AutoCloseable {
             }
             JSONObject json = readIndex(jar, index);
             BigDecimal format = readFormatVersion(json);
+            Object version = json.get("frameworkVersion");
+            String frameworkVersion = version instanceof String && !((String) version).isEmpty()
+                    ? (String) version : null;
             Set<String> files = format.compareTo(SUPPORTED_FORMAT) == 0
-                    ? readListedFiles(jar, json) : readBundleEntries(jar);
+                    ? readListedFiles(jar, json, frameworkVersion) : readBundleEntries(jar);
             validateFileTree(files);
             opened = true;
-            return Optional.of(new BundleReader(jar, files, format));
+            return Optional.of(new BundleReader(jar, files, format, frameworkVersion));
         } finally {
             if (!opened) {
                 jar.close();
@@ -82,10 +91,9 @@ public final class BundleReader implements AutoCloseable {
         throw new IOException("Invalid documentation bundle formatVersion (expected a positive integer)");
     }
 
-    private static Set<String> readListedFiles(JarFile jar, JSONObject json) throws IOException {
-        Object version = json.get("frameworkVersion");
+    private static Set<String> readListedFiles(JarFile jar, JSONObject json, String frameworkVersion) throws IOException {
         Object listed = json.get("files");
-        if (!(version instanceof String) || ((String) version).isEmpty() || !(listed instanceof JSONArray)) {
+        if (frameworkVersion == null || !(listed instanceof JSONArray)) {
             throw new IOException("Invalid documentation bundle frameworkVersion or files list");
         }
         Set<String> files = new LinkedHashSet<>();
@@ -126,13 +134,31 @@ public final class BundleReader implements AutoCloseable {
         if (!(value instanceof String) || !RELATIVE_FILE.matcher((String) value).matches()) {
             throw new IOException("Unsafe or invalid documentation bundle path");
         }
-        return (String) value;
+        String path = (String) value;
+        String[] segments = path.split("/");
+        String root = segments[0].toLowerCase(Locale.ROOT);
+        if ("version".equals(root) || "guide".equals(root) || "testkit".equals(root)) {
+            throw new IOException("Documentation bundle path uses a reserved output name: " + path);
+        }
+        for (String segment : segments) {
+            if (WINDOWS_DEVICE.matcher(segment).matches()) {
+                throw new IOException("Documentation bundle path uses a reserved Windows name: " + path);
+            }
+        }
+        return path;
     }
 
     private static void validateFileTree(Set<String> files) throws IOException {
+        Set<String> normalized = new HashSet<>();
         for (String file : files) {
-            for (int slash = file.indexOf('/'); slash >= 0; slash = file.indexOf('/', slash + 1)) {
-                if (files.contains(file.substring(0, slash))) {
+            if (!normalized.add(file.toLowerCase(Locale.ROOT))) {
+                throw new IOException("Duplicate documentation bundle path (ignoring case): " + file);
+            }
+        }
+        for (String file : files) {
+            String lower = file.toLowerCase(Locale.ROOT);
+            for (int slash = lower.indexOf('/'); slash >= 0; slash = lower.indexOf('/', slash + 1)) {
+                if (normalized.contains(lower.substring(0, slash))) {
                     throw new IOException("Documentation bundle file conflicts with a directory: " + file);
                 }
             }
@@ -147,6 +173,21 @@ public final class BundleReader implements AutoCloseable {
         return Optional.of("JAR uses documentation bundle formatVersion " + formatVersion
                 + "; this plugin supports " + SUPPORTED_FORMAT
                 + ". Copying the documentation files as-is. Upgrade the Maven plugin for full support.");
+    }
+
+    /**
+     * Compares the bundle's declared version, when present, to the resolved dependency's base version.
+     *
+     * @param expectedVersion base version of the resolved dependency, without snapshot timestamps
+     * @return a warning when the declared and resolved versions differ
+     * @since 2.2.0
+     */
+    public Optional<String> versionWarning(String expectedVersion) {
+        if (frameworkVersion == null || frameworkVersion.equals(expectedVersion)) {
+            return Optional.empty();
+        }
+        return Optional.of("Bundle frameworkVersion " + frameworkVersion.replaceAll("\\p{Cntrl}", "?")
+                + " does not match resolved dependency version " + expectedVersion);
     }
 
     /** Returns the exact bytes of a selected bundle file. Close the stream before closing this reader. */

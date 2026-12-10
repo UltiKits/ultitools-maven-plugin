@@ -1,6 +1,7 @@
 package com.ultikits.ulticloud;
 
 import cn.hutool.json.JSONUtil;
+import cn.hutool.json.JSONObject;
 import junit.framework.TestCase;
 
 import java.io.File;
@@ -113,6 +114,29 @@ public class UltiCloudClientTest extends TestCase {
             assertSpecific(fixture, publishFails());
             tearDown();
         }
+    }
+
+    public void testVersionFormatInvalidExplainsTheVersion() throws Exception {
+        assertVersionRequestMessage(422, "version_format_invalid", "版本号格式");
+    }
+
+    public void testPayloadTooLargeExplainsTheLimit() throws Exception {
+        assertVersionRequestMessage(413, "payload_too_large", "大小限制");
+    }
+
+    public void testOriginRejectedExplainsTheOrigin() throws Exception {
+        assertVersionRequestMessage(403, "origin_rejected", "Origin");
+    }
+
+    private void assertVersionRequestMessage(int status, String code, String hint) throws Exception {
+        JSONObject fixture = JSONUtil.parseObj(StubServer.fixture("versionsCreate/error/valid/422-validation-failed.json"));
+        fixture.getJSONObject("error").set("code", code).set("details", JSONUtil.createObj());
+        stub.on("POST", VERSIONS, status, fixture.toString());
+        UltiCloudException failure = publishFails();
+        assertEquals(code, failure.getCode());
+        assertEquals(REQUEST_ID, failure.getRequestId());
+        assertTrue(failure.getMessage(), failure.getMessage().contains(hint));
+        assertFalse(failure.getMessage(), failure.getMessage().startsWith("UltiCloud 返回 HTTP"));
     }
 
     public void testEveryUploadTokenErrorHasASpecificMessage() throws Exception {

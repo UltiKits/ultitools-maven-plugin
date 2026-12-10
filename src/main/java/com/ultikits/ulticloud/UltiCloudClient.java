@@ -89,6 +89,9 @@ public class UltiCloudClient {
         m.put("upload_jar_invalid", "上传的文件不是有效的 ZIP/JAR：检查打包产物");
         m.put("icon_url_invalid", "图标必须是可访问的 https 地址");
         m.put("validation_failed", "请求未通过服务器校验");
+        m.put("version_format_invalid", "版本号格式无效：请检查版本号是否符合 UltiCloud 的格式要求");
+        m.put("payload_too_large", "请求超过 UltiCloud 的大小限制：请检查提交的数据或 JAR 文件大小");
+        m.put("origin_rejected", "UltiCloud 拒绝了请求的 Origin：请联系管理员检查请求来源配置");
         m.put("rate_limited", "请求过于频繁");
         MESSAGES = Collections.unmodifiableMap(m);
     }

@@ -1,0 +1,10 @@
+# Maven plugin acceptance checklist
+
+Run these checks in the plugin checkout with Maven and JDK 8 or 17. All HTTP fixtures use loopback; no UltiCloud account or Paper server is required.
+
+| Check | Steps | Expected evidence | Source |
+| --- | --- | --- | --- |
+| Guide download and fallback | Run `mvn -B -Dtest=GuideCacheTest test`. | A valid text response is cached; a non-text one is not. A truncated or timed-out refresh preserves the cached guide. The stale-file case removes expired guide temporary files while preserving fresh and unrelated files. | `GuideCache.refreshGuide`, `GuideCache.download` |
+| Bundle and offline warnings | Run `mvn -B -Dtest=BundleReaderTest test`. | Valid listed files are extracted. The invalid bundle cases are rejected, the mismatched bundle still extracts with a warning, and two executions in one offline session emit one missing-guide warning. | `BundleReader.open`, `UltiToolsDocsMojo.copyBundle`, `UltiToolsDocsMojo.firstOfflineWarning` |
+| Migration table and parallel build | Run `mvn -B -T 2 clean verify`. | The generated descriptor marks `check-migration` thread-safe; the table test rejects the inconsistent names, and the Maven Invoker builds pass. | `UltiToolsCheckMigrationMojo`, `MigrationTable.read` |
+| Publishing diagnostics | Run `mvn -B -Dtest=UltiCloudClientTest test`. | The stub's three version-request errors each produce a specific hint and preserve the request ID. | `UltiCloudClient.failure` |
