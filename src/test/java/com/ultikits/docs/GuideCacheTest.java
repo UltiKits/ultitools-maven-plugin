@@ -2,6 +2,7 @@ package com.ultikits.docs;
 
 import com.ultikits.ulticloud.RecordingLog;
 import com.ultikits.ulticloud.StubServer;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import junit.framework.TestCase;
@@ -17,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Collections;
+import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 
 public class GuideCacheTest extends TestCase {
@@ -200,28 +202,62 @@ public class GuideCacheTest extends TestCase {
         }
     }
 
-    public void testTricklingResponseExceedsTotalDownloadDeadline() throws IOException {
+    public void testSlowButSteadyDownloadCanTakeLongerThanTenSeconds() throws IOException {
         seed(SNAPSHOT, NOW.minus(Duration.ofDays(2)));
-        serveSnapshot(exchange -> {
+        long started = System.nanoTime();
+        LongSupplier acceleratedTime = () -> (System.nanoTime() - started) * 16;
+        GuideCache timedGuide = new GuideCache(Clock.fixed(NOW, ZoneOffset.UTC), () -> true,
+                acceleratedTime, Duration.ofSeconds(15), Duration.ofMinutes(5));
+        serveSnapshot(timedGuide, exchange -> sendChunks(exchange, 13, 13, 60));
+        assertTrue(acceleratedTime.getAsLong() > Duration.ofSeconds(10).toNanos());
+        assertEquals("xxxxxxxxxxxxx", read(cached(SNAPSHOT)));
+        assertEquals("xxxxxxxxxxxxx", read(output.resolve("guide/llms-full.txt")));
+        assertFalse(Files.exists(failureMarker(SNAPSHOT)));
+    }
+
+    public void testStalledResponseExceedsNoProgressDeadline() throws IOException {
+        seed(SNAPSHOT, NOW.minus(Duration.ofDays(2)));
+        GuideCache timedGuide = new GuideCache(Clock.fixed(NOW, ZoneOffset.UTC), () -> true,
+                System::nanoTime, Duration.ofMillis(400), Duration.ofSeconds(4));
+        serveSnapshot(timedGuide, exchange -> sendChunks(exchange, 2, 2, 1200));
+        assertFailedTransferKeepsSnapshot("Guide download made no progress");
+    }
+
+    public void testTricklingResponseExceedsTotalDeadlineDespiteProgress() throws IOException {
+        seed(SNAPSHOT, NOW.minus(Duration.ofDays(2)));
+        GuideCache timedGuide = new GuideCache(Clock.fixed(NOW, ZoneOffset.UTC), () -> true,
+                System::nanoTime, Duration.ofMillis(500), Duration.ofMillis(900));
+        serveSnapshot(timedGuide, exchange -> sendChunks(exchange, 0, 35, 50));
+        assertFailedTransferKeepsSnapshot("Guide download exceeded the total deadline");
+    }
+
+    private static void sendChunks(HttpExchange exchange, long contentLength, int chunks, long pauseMillis)
+            throws IOException {
+        try {
             exchange.getResponseHeaders().set("Content-Type", "text/plain");
-            exchange.sendResponseHeaders(200, 13);
-            try {
-                for (int sent = 0; sent < 13; sent++) {
-                    if (sent > 0) {
-                        Thread.sleep(1000);
-                    }
-                    exchange.getResponseBody().write('x');
-                    exchange.getResponseBody().flush();
+            exchange.sendResponseHeaders(200, contentLength);
+            for (int sent = 0; sent < chunks; sent++) {
+                if (sent > 0) {
+                    Thread.sleep(pauseMillis);
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } finally {
-                exchange.close();
+                exchange.getResponseBody().write('x');
+                exchange.getResponseBody().flush();
             }
-        });
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            exchange.close();
+        }
+    }
+
+    private void assertFailedTransferKeepsSnapshot(String reason) throws IOException {
         assertEquals("old", read(cached(SNAPSHOT)));
         assertEquals("old", read(output.resolve("guide/llms-full.txt")));
-        assertTrue(log.all(), log.all().contains("download deadline"));
+        assertTrue(log.all(), log.all().contains(reason));
+        assertTrue(read(failureMarker(SNAPSHOT)).contains(reason));
+        try (Stream<Path> files = Files.list(cached(SNAPSHOT).getParent())) {
+            assertFalse(files.anyMatch(path -> path.toString().endsWith(".tmp")));
+        }
     }
 
     public void testRefreshSweepsOnlyExpiredGuideTemporaryFiles() throws IOException {
@@ -250,11 +286,15 @@ public class GuideCacheTest extends TestCase {
     }
 
     private void serveSnapshot(HttpHandler handler) throws IOException {
+        serveSnapshot(guide, handler);
+    }
+
+    private void serveSnapshot(GuideCache cache, HttpHandler handler) throws IOException {
         HttpServer http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         http.createContext(route(SNAPSHOT), handler);
         http.start();
         try {
-            guide.copyGuide(repository, output, SNAPSHOT, "http://127.0.0.1:" + http.getAddress().getPort(),
+            cache.copyGuide(repository, output, SNAPSHOT, "http://127.0.0.1:" + http.getAddress().getPort(),
                     false, false, log);
         } finally {
             http.stop(0);

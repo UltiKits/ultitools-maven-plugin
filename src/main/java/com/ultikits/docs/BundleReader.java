@@ -180,7 +180,7 @@ public final class BundleReader implements AutoCloseable {
      *
      * @param expectedVersion base version of the resolved dependency, without snapshot timestamps
      * @return a warning when the declared and resolved versions differ
-     * @since 7.7.0
+     * @since 2.2.0
      */
     public Optional<String> versionWarning(String expectedVersion) {
         if (frameworkVersion == null || frameworkVersion.equals(expectedVersion)) {

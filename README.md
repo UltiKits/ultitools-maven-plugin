@@ -32,7 +32,7 @@ The full English guide is downloaded from `/v<framework-version>/llms-full.txt` 
 
 A failed download warns without failing the build. For the next 24 hours, builds skip retrying that version, log the failure only at debug level, and still use any cached guide. Use `mvn -U ultitools:docs` to retry immediately, for both releases and snapshots. A successful download clears the recorded failure. Maven offline mode (`-o`) still only uses an existing guide, without reading or updating the recorded failure.
 
-Only `text/*` responses are accepted. Redirects and incomplete responses are not cached; the total download deadline is 10 seconds. A refresh removes abandoned `guide-*.tmp` files in that version's cache directory after they are more than one hour old. In offline mode, a missing guide produces at most one warning per Maven build.
+Only `text/*` responses are accepted. Redirects and incomplete responses are not cached. A download stops after 15 seconds without receiving guide bytes or after 5 minutes total; the per-read timeout can stop a stalled download sooner. A refresh removes abandoned `guide-*.tmp` files in that version's cache directory after they are more than one hour old. In offline mode, a missing guide produces at most one warning per Maven build.
 
 The goal is opt-in. To run it as part of the build, add an execution with `<goal>docs</goal>` to the plugin; its default phase is `generate-resources`.
 

@@ -26,6 +26,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 
 /** Best-effort, version-keyed cache of the full English guide. */
@@ -35,13 +36,17 @@ public final class GuideCache {
     private static final Duration SNAPSHOT_TTL = Duration.ofHours(24);
     private static final Duration FAILURE_TTL = Duration.ofHours(24);
     private static final Duration TEMPORARY_TTL = Duration.ofHours(1);
-    private static final int DOWNLOAD_TIMEOUT_SECONDS = 10;
+    private static final Duration NO_PROGRESS_TIMEOUT = Duration.ofSeconds(15);
+    private static final Duration DOWNLOAD_TIMEOUT = Duration.ofMinutes(5);
     private static final Pattern VERSION_SEGMENT = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._+\\-]*");
     private static final Pattern TEXT_MEDIA_TYPE = Pattern.compile("text/[a-z0-9!#$%&'*+.^_`|~-]+",
             Pattern.CASE_INSENSITIVE);
 
     private final Clock clock;
     private final BooleanSupplier warnOffline;
+    private final LongSupplier nanoTime;
+    private final long noProgressNanos;
+    private final long totalNanos;
 
     public GuideCache(Clock clock) {
         this(clock, () -> true);
@@ -52,11 +57,18 @@ public final class GuideCache {
      *
      * @param clock clock used for cache age and timestamps
      * @param warnOffline returns whether to log an offline cache miss when one occurs
-     * @since 7.7.0
+     * @since 2.2.0
      */
     public GuideCache(Clock clock, BooleanSupplier warnOffline) {
+        this(clock, warnOffline, System::nanoTime, NO_PROGRESS_TIMEOUT, DOWNLOAD_TIMEOUT);
+    }
+
+    GuideCache(Clock clock, BooleanSupplier warnOffline, LongSupplier nanoTime, Duration noProgress, Duration total) {
         this.clock = clock;
         this.warnOffline = warnOffline;
+        this.nanoTime = nanoTime;
+        this.noProgressNanos = noProgress.toNanos();
+        this.totalNanos = total.toNanos();
     }
 
     /** Copies a cached or downloaded guide. Failure to fetch the guide never fails the build. */
@@ -192,19 +204,19 @@ public final class GuideCache {
         URI url = URI.create(site.replaceFirst("/+$", "") + path);
         Files.createDirectories(cached.getParent());
         Path temporary = Files.createTempFile(cached.getParent(), "guide-", ".tmp");
+        DownloadDeadline deadline = new DownloadDeadline();
         FutureTask<Void> transfer = new FutureTask<>(() -> {
-            fetch(url, path, temporary);
+            fetch(url, path, temporary, deadline);
+            deadline.remainingNanos(nanoTime.getAsLong());
             return null;
         });
         Thread worker = new Thread(transfer, "ultitools-guide-download");
         worker.setDaemon(true);
         try {
             worker.start();
-            transfer.get(DOWNLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            deadline.await(transfer);
             Files.setLastModifiedTime(temporary, FileTime.from(clock.instant()));
             replaceCacheFile(temporary, cached);
-        } catch (TimeoutException failure) {
-            throw new IOException("Exceeded the " + DOWNLOAD_TIMEOUT_SECONDS + " second guide download deadline", failure);
         } catch (InterruptedException failure) {
             Thread.currentThread().interrupt();
             throw new IOException("Guide download interrupted", failure);
@@ -220,7 +232,7 @@ public final class GuideCache {
         }
     }
 
-    private static void fetch(URI url, String path, Path temporary) throws IOException {
+    private static void fetch(URI url, String path, Path temporary, DownloadDeadline deadline) throws IOException {
         HttpURLConnection request = (HttpURLConnection) url.toURL().openConnection();
         request.setConnectTimeout(3000);
         request.setReadTimeout(5000);
@@ -246,6 +258,9 @@ public final class GuideCache {
                     if (Thread.currentThread().isInterrupted()) {
                         throw new InterruptedIOException("Guide download cancelled");
                     }
+                    if (count > 0) {
+                        deadline.recordProgress();
+                    }
                     output.write(buffer, 0, count);
                     bytes += count;
                 }
@@ -256,6 +271,40 @@ public final class GuideCache {
             }
         } finally {
             request.disconnect();
+        }
+    }
+
+    private final class DownloadDeadline {
+        private final long startedNanos = nanoTime.getAsLong();
+        private volatile long lastProgressNanos = startedNanos;
+
+        private void recordProgress() throws IOException {
+            long now = nanoTime.getAsLong();
+            remainingNanos(now);
+            lastProgressNanos = now;
+        }
+
+        private long remainingNanos(long now) throws IOException {
+            long totalRemaining = totalNanos - (now - startedNanos);
+            if (totalRemaining <= 0) {
+                throw new IOException("Guide download exceeded the total deadline");
+            }
+            long progressRemaining = noProgressNanos - (now - lastProgressNanos);
+            if (progressRemaining <= 0) {
+                throw new IOException("Guide download made no progress before the idle deadline");
+            }
+            return Math.min(totalRemaining, progressRemaining);
+        }
+
+        private void await(FutureTask<Void> transfer) throws IOException, InterruptedException, ExecutionException {
+            while (!transfer.isDone()) {
+                try {
+                    transfer.get(remainingNanos(nanoTime.getAsLong()), TimeUnit.NANOSECONDS);
+                    return;
+                } catch (TimeoutException ignored) {
+                }
+            }
+            transfer.get();
         }
     }
 
