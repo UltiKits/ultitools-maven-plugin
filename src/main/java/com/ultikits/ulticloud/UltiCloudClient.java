@@ -386,7 +386,14 @@ public class UltiCloudClient {
                 }
             }
         }
-        Response r = request("PUT", uploadUrl, headers, jar, ContentType.create("application/java-archive"));
+        Response r;
+        try {
+            r = request("PUT", uploadUrl, headers, jar, ContentType.create("application/java-archive"));
+        } catch (UltiCloudException e) {
+            throw new UltiCloudException(e.getMessage()
+                    + ". Keep the original JAR and check whether the version was published before retrying."
+                    + " If it is still pending, rerun deploy with the same JAR bytes." + CHANGED_JAR);
+        }
         if (r.status == 200 || r.status == 201) {
             return;
         }

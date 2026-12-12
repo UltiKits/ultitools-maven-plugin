@@ -70,6 +70,20 @@ public class UltiCloudClientTest extends TestCase {
         assertTrue(Arrays.equals(jar, reqs.get(2).body));
     }
 
+    public void testFirstUploadLosesResponse() throws Exception {
+        stub.on("POST", VERSIONS, 200, stub.fixtureHere("versionsCreate/response/valid/pending.json"));
+        stub.on("PUT", UPLOAD, 0, "");
+        UltiCloudException failure = publishFails();
+        assertEquals(0, failure.getStatus());
+        assertEquals(2, stub.requests().size());
+        assertEquals("PUT", stub.requests().get(1).method);
+        String message = failure.getMessage();
+        assertTrue(message, message.contains("check whether the version was published"));
+        assertTrue(message, message.contains("same JAR bytes"));
+        assertTrue(message, message.contains("delete the pending version"));
+        assertFalse(message.contains(UPLOAD));
+    }
+
     public void testResumedUploadExplainsArtifactRecovery() throws Exception {
         stub.on("POST", VERSIONS, 409, StubServer.fixture("versionsCreate/error/valid/409-version-exists.json"));
         stub.on("POST", TOKEN, 200, stub.fixtureHere("uploadToken/response/valid/ticket.json"));
