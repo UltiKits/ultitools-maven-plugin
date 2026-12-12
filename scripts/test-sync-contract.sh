@@ -17,7 +17,8 @@ manifest = json.dumps({"files": {"fixture.txt": hashlib.sha256(fixture).hexdiges
 (export.parent / "RELEASES.json").write_text(json.dumps({"frozen": {"1.1.0": hashlib.sha256(manifest).hexdigest()}}))
 PY
 bash "$scratch/plugin/scripts/sync-contract.sh" "$export_dir"
-cmp "$export_dir/MANIFEST.json" "$dest/MANIFEST.json"
+cp -R "$export_dir" "$scratch/expected"
+diff -r "$scratch/expected" "$dest"
 printf '\n' >> "$export_dir/MANIFEST.json"
 if bash "$scratch/plugin/scripts/sync-contract.sh" "$export_dir" > "$scratch/error" 2>&1; then
     echo 'Expected a frozen manifest hash mismatch' >&2
@@ -25,7 +26,4 @@ if bash "$scratch/plugin/scripts/sync-contract.sh" "$export_dir" > "$scratch/err
 fi
 cat "$scratch/error"
 grep -qi 'manifest.*sha256 mismatch' "$scratch/error"
-if cmp -s "$export_dir/MANIFEST.json" "$dest/MANIFEST.json"; then
-    echo 'A failed sync replaced the existing manifest' >&2
-    exit 1
-fi
+diff -r "$scratch/expected" "$dest"
