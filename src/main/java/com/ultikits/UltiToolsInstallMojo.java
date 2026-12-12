@@ -19,7 +19,7 @@ public class UltiToolsInstallMojo extends AbstractMojo {
     private String pluginFolder;
 
     public void execute() throws MojoExecutionException {
-        if (pluginFolder == null) {
+        if (pluginFolder == null || pluginFolder.trim().isEmpty()) {
             getLog().info("Skipping JAR copy because pluginFolder is not configured.");
             return;
         }
