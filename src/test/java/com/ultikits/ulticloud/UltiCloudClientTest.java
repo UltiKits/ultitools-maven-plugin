@@ -108,6 +108,7 @@ public class UltiCloudClientTest extends TestCase {
         stub.on("POST", TOKEN, 409, StubServer.fixture("uploadToken/error/valid/409-version-not-pending.json"));
         UltiCloudException e = publishFails();
         assertTrue(e.getMessage(), e.getMessage().startsWith(MODULE + "@1.2.3 已发布，请升版本号"));
+        assertFalse(log.all(), log.all().contains("delete the pending version"));
         assertEquals(2, stub.requests().size());
     }
 

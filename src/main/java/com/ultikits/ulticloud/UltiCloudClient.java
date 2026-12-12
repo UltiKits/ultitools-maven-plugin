@@ -277,9 +277,10 @@ public class UltiCloudClient {
         }
         ApiError err = ApiError.of(r);
         if (r.status == 409 && "version_exists".equals(err.code)) {
-            log.info(moduleRef + "@" + version + " already exists. Requesting a new upload ticket." + RESUME_UPLOAD);
+            log.info(moduleRef + "@" + version + " already exists. Requesting a new upload ticket.");
             Response t = send("POST", api + versionsPath(moduleRef) + "/" + segment(version) + "/upload-token", null, true);
             if (t.status == 200 || t.status == 201) {
+                log.info(moduleRef + "@" + version + " is pending." + RESUME_UPLOAD);
                 return object(parse(t), "data");
             }
             throw failure(ApiError.of(t), moduleRef, version);
