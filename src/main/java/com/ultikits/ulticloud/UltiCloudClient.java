@@ -62,6 +62,13 @@ public class UltiCloudClient {
     private static final int MAX_LIST_PAGES = 1000;
     private static final String USER_AGENT = "ultitools-maven-plugin";
 
+    private static final String CHANGED_JAR =
+            " If the JAR bytes changed, delete the pending version in the developer center"
+            + " before running deploy again, or publish a higher version.";
+    private static final String RESUME_UPLOAD =
+            " After an interruption, rerun deploy with the same JAR bytes."
+            + " A new ticket keeps the original SHA-256 and size." + CHANGED_JAR;
+
     /**
      * Messages for every error code the copied contract schemas name. Kept in one place;
      * each key must appear in the copied schemas (a test checks this).
@@ -81,12 +88,12 @@ public class UltiCloudClient {
         m.put("storage_quota_exceeded", "存储配额已用完：请在开发者中心撤回旧版本，或联系支持");
         m.put("module_identifier_taken", "模块标识符 {module} 已被占用：若这是 30 天内删除的模块，可用 ultikits modules restore {module} 或在开发者中心恢复；否则换一个 identifyString");
         m.put("module_name_taken", "模块名称已被占用：若这是 30 天内删除的模块，可用 ultikits modules restore {module} 或在开发者中心恢复；否则换一个 name");
-        m.put("upload_token_expired", "上传票据已过期或版本已被删除：重新运行 deploy 即可续传");
-        m.put("upload_too_large", "JAR 超过声明的大小或 50 MiB 上限：请检查构建产物");
+        m.put("upload_token_expired", "The upload ticket expired or the version was deleted." + RESUME_UPLOAD);
+        m.put("upload_too_large", "The JAR exceeds the declared size or the 50 MiB limit." + RESUME_UPLOAD);
         m.put("upload_invalid_file_type", "服务器只接受 application/java-archive 类型的上传");
-        m.put("upload_checksum_mismatch", "服务器算出的 SHA-256 与声明的不一致：JAR 可能在上传途中被改动，请重新构建后再 deploy");
-        m.put("upload_api_level_missing", "plugin.yml 需要整数 api-version（例如 api-version: 13）：补上后重新构建");
-        m.put("upload_jar_invalid", "上传的文件不是有效的 ZIP/JAR：检查打包产物");
+        m.put("upload_checksum_mismatch", "The JAR does not match the declared SHA-256." + RESUME_UPLOAD);
+        m.put("upload_api_level_missing", "plugin.yml requires an integer api-version (e.g. api-version: 13)." + CHANGED_JAR);
+        m.put("upload_jar_invalid", "The uploaded file is not a valid ZIP/JAR. Check the packaged artifact." + CHANGED_JAR);
         m.put("icon_url_invalid", "图标必须是可访问的 https 地址");
         m.put("validation_failed", "请求未通过服务器校验");
         m.put("version_format_invalid", "版本号格式无效：请检查版本号是否符合 UltiCloud 的格式要求");
@@ -270,9 +277,10 @@ public class UltiCloudClient {
         }
         ApiError err = ApiError.of(r);
         if (r.status == 409 && "version_exists".equals(err.code)) {
-            log.info(moduleRef + "@" + version + " 已存在且等待上传，换取新的上传票据续传");
+            log.info(moduleRef + "@" + version + " already exists. Requesting a new upload ticket.");
             Response t = send("POST", api + versionsPath(moduleRef) + "/" + segment(version) + "/upload-token", null, true);
             if (t.status == 200 || t.status == 201) {
+                log.info(moduleRef + "@" + version + " is pending." + RESUME_UPLOAD);
                 return object(parse(t), "data");
             }
             throw failure(ApiError.of(t), moduleRef, version);
@@ -379,7 +387,14 @@ public class UltiCloudClient {
                 }
             }
         }
-        Response r = request("PUT", uploadUrl, headers, jar, ContentType.create("application/java-archive"));
+        Response r;
+        try {
+            r = request("PUT", uploadUrl, headers, jar, ContentType.create("application/java-archive"));
+        } catch (UltiCloudException e) {
+            throw new UltiCloudException(e.getMessage()
+                    + ". Keep the original JAR and check whether the version was published before retrying."
+                    + " If it is still pending, rerun deploy with the same JAR bytes." + CHANGED_JAR);
+        }
         if (r.status == 200 || r.status == 201) {
             return;
         }

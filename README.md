@@ -135,6 +135,12 @@ Keys have a scope. An **upload** key (the default) can publish versions of modul
 
 Every failure ends the build with a specific message (invalid or revoked key, not a developer, version not greater than the latest, version already published, storage quota, validation errors, upload checksum mismatch, missing integer `api-version` in `plugin.yml`, rate limit with its wait time) and the server's request id.
 
+### Retrying an upload
+
+A new upload ticket keeps the original declaration's SHA-256 and size. After an interrupted transfer, run `mvn ultitools:deploy` again with the exact same JAR. Even rebuilding unchanged sources can change the bytes.
+
+If you need to change the JAR (for example, to add an integer `api-version` to the root `plugin.yml`), delete the **pending version** in the UltiCloud developer center before redeclaring it with `deploy`, or publish a higher version. For an already published version, use a higher version.
+
 ### GitHub Actions
 
 ```yaml

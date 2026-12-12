@@ -15,11 +15,12 @@ public class UltiToolsInstallMojo extends AbstractMojo {
     private File outputDirectory;
     @Parameter(name = "fileName", defaultValue = "${project.build.finalName}" + ".jar")
     private String fileName;
-    @Parameter(name = "pluginFolder")
+    @Parameter(name = "pluginFolder", property = "pluginFolder")
     private String pluginFolder;
 
     public void execute() throws MojoExecutionException {
-        if (pluginFolder == null) {
+        if (pluginFolder == null || pluginFolder.trim().isEmpty()) {
+            getLog().info("Skipping JAR copy because pluginFolder is not configured.");
             return;
         }
         File f = outputDirectory;

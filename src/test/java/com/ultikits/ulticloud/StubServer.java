@@ -144,6 +144,10 @@ public final class StubServer implements AutoCloseable {
             unexpected.add(method + " " + path);
             reply = new Reply(599, "{}", Collections.<String, String>emptyMap());
         }
+        if (reply.status == 0) {
+            ex.close(); // Simulate a lost response after reading the entire request.
+            return;
+        }
         byte[] out = reply.body.getBytes(StandardCharsets.UTF_8);
         ex.getResponseHeaders().set("Content-Type", "application/json");
         for (Map.Entry<String, String> h : reply.headers.entrySet()) {
