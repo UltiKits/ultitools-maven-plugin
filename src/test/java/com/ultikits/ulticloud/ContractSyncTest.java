@@ -13,6 +13,18 @@ import java.nio.file.Path;
 /** The copied contract export matches its MANIFEST.json byte for byte. */
 public class ContractSyncTest extends TestCase {
 
+    public void testOfflineSyncScript() throws Exception {
+        // Keep the Maven tests portable on systems without the script's prerequisites.
+        if (!new File("/bin/bash").canExecute() || !new File("/usr/bin/python3").canExecute()) {
+            return;
+        }
+        File log = new File("target/test-sync-contract.log");
+        Process script = new ProcessBuilder("bash", "scripts/test-sync-contract.sh")
+                .redirectErrorStream(true).redirectOutput(log).start();
+        int status = script.waitFor();
+        assertEquals(new String(Files.readAllBytes(log.toPath()), StandardCharsets.UTF_8), 0, status);
+    }
+
     private JSONObject files() throws Exception {
         File manifest = new File(StubServer.contractRoot(), "MANIFEST.json");
         JSONObject m = JSONUtil.parseObj(new String(Files.readAllBytes(manifest.toPath()), StandardCharsets.UTF_8));

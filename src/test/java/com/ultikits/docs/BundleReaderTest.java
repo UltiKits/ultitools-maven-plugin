@@ -145,6 +145,41 @@ public class BundleReaderTest extends TestCase {
         assertTrue(log.all(), log.lines().stream().allMatch(line -> line.startsWith("WARN Maven is offline")));
     }
 
+    public void testOfflineCacheMissWarnsOncePerVersion() throws Exception {
+        MavenSession session = offlineSession();
+        RecordingLog log = new RecordingLog();
+        String index = index("1", "\"index.json\"");
+        Path first = jar(index);
+        Path second = jar(index.replace("7.1.0-SNAPSHOT", "7.2.0"));
+        for (int i = 0; i < 2; i++) {
+            docs(first, folder.resolve("first"), session, log).execute();
+            Artifact release = dependency("UltiTools-API", second);
+            release.setVersion("7.2.0");
+            docs(release, folder.resolve("second"), session.clone(), log).execute();
+        }
+        assertEquals(log.all(), 2, log.lines().size());
+        assertTrue(log.all(), log.lines().get(0).endsWith("guide for 7.1.0-SNAPSHOT"));
+        assertTrue(log.all(), log.lines().get(1).endsWith("guide for 7.2.0"));
+    }
+
+    public void testOfflineWarningSurvivesPluginContextReplacement() throws Exception {
+        MavenSession original = offlineSession();
+        MavenProject root = original.getTopLevelProject();
+        MavenSession session = new MavenSession(null, original.getRequest(), original.getResult(), root) {
+            @Override
+            public Map<String, Object> getPluginContext(PluginDescriptor plugin, MavenProject project) {
+                // Maven 3.8.7 can replace the context during parallel initialization.
+                return new HashMap<>();
+            }
+        };
+        session.setProjects(Collections.singletonList(root));
+        Path artifact = jar(index("1", "\"index.json\""));
+        RecordingLog log = new RecordingLog();
+        docs(artifact, folder.resolve("first"), session, log).execute();
+        docs(artifact, folder.resolve("second"), session.clone(), log).execute();
+        assertEquals(log.all(), 1, log.lines().size());
+    }
+
     private Path twoPaths(String format, String first, String second) throws IOException {
         return jar(index(format, "\"index.json\",\"" + first + "\",\"" + second + "\""), first, second);
     }
@@ -163,20 +198,21 @@ public class BundleReaderTest extends TestCase {
 
     private static UltiToolsDocsMojo docs(Path artifact, Path build, MavenSession session, RecordingLog log)
             throws ReflectiveOperationException {
+        return docs(dependency("UltiTools-API", artifact), build, session, log);
+    }
+
+    private static UltiToolsDocsMojo docs(Artifact artifact, Path build, MavenSession session, RecordingLog log)
+            throws ReflectiveOperationException {
         MavenProject project = new MavenProject();
-        project.setArtifacts(Collections.singleton(dependency("UltiTools-API", artifact)));
+        project.setArtifacts(Collections.singleton(artifact));
         UltiToolsDocsMojo mojo = new UltiToolsDocsMojo();
         mojo.setLog(log);
         setParameter(mojo, "project", project);
         setParameter(mojo, "buildDirectory", build.toFile());
         if (session != null) {
-            PluginDescriptor descriptor = new PluginDescriptor();
-            descriptor.setGroupId("com.ultikits");
-            descriptor.setArtifactId("ultitools-maven-plugin");
             setParameter(mojo, "session", session);
             setParameter(mojo, "settings", new Settings());
             setParameter(mojo, "downloadGuide", true);
-            setParameter(mojo, "pluginDescriptor", descriptor);
         }
         return mojo;
     }
