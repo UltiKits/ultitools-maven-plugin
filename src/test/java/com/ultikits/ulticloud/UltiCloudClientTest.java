@@ -70,6 +70,25 @@ public class UltiCloudClientTest extends TestCase {
         assertTrue(Arrays.equals(jar, reqs.get(2).body));
     }
 
+    public void testResumedUploadExplainsArtifactRecovery() throws Exception {
+        stub.on("POST", VERSIONS, 409, StubServer.fixture("versionsCreate/error/valid/409-version-exists.json"));
+        stub.on("POST", TOKEN, 200, stub.fixtureHere("uploadToken/response/valid/ticket.json"));
+        stub.on("PUT", UPLOAD, 422, StubServer.fixture("uploadPut/error/valid/422-upload-checksum-mismatch.json"));
+        String message = publishFails().getMessage();
+        assertTrue(message, message.contains("same JAR bytes"));
+        assertTrue(message, message.contains("delete the pending version"));
+        assertTrue(message, message.contains("higher version"));
+        assertTrue(log.all(), log.all().contains("original SHA-256 and size"));
+    }
+
+    public void testRejectedJarExplainsHowToRedeclare() throws Exception {
+        stub.on("POST", VERSIONS, 200, stub.fixtureHere("versionsCreate/response/valid/pending.json"));
+        stub.on("PUT", UPLOAD, 422, StubServer.fixture("uploadPut/error/valid/422-upload-api-level-missing.json"));
+        String message = publishFails().getMessage();
+        assertTrue(message, message.contains("developer center"));
+        assertTrue(message, message.contains("higher version"));
+    }
+
     public void testPublishedVersionAsksForANewVersionNumber() throws Exception {
         stub.on("POST", VERSIONS, 409, StubServer.fixture("versionsCreate/error/valid/409-version-exists.json"));
         stub.on("POST", TOKEN, 409, StubServer.fixture("uploadToken/error/valid/409-version-not-pending.json"));
@@ -179,7 +198,7 @@ public class UltiCloudClientTest extends TestCase {
         setUp();
         stub.on("POST", VERSIONS, 200, stub.fixtureHere("versionsCreate/response/valid/pending.json"));
         stub.on("PUT", UPLOAD, 422, StubServer.fixture("uploadPut/error/valid/422-upload-api-level-missing.json"));
-        assertTrue(publishFails().getMessage().contains("plugin.yml 需要整数 api-version"));
+        assertTrue(publishFails().getMessage().contains("plugin.yml requires an integer api-version"));
 
         setUp();
         stub.on("POST", VERSIONS, 404, StubServer.fixture("versionsCreate/error/valid/404-not-found.json"));
@@ -201,7 +220,9 @@ public class UltiCloudClientTest extends TestCase {
         String requestId = JSONUtil.parseObj(StubServer.fixture("uploadPut/error/valid/422-jar-invalid.json"))
                 .getJSONObject("error").getStr("requestId");
         assertEquals(422, e.getStatus());
-        assertEquals("上传的文件不是有效的 ZIP/JAR：检查打包产物（requestId: " + requestId + "）", e.getMessage());
+        assertTrue(e.getMessage().startsWith("The uploaded file is not a valid ZIP/JAR. Check the packaged artifact."));
+        assertTrue(e.getMessage().contains("delete the pending version"));
+        assertTrue(e.getMessage().endsWith("（requestId: " + requestId + "）"));
         assertEquals(2, stub.requests().size());
         assertTrue(stub.unexpected().isEmpty());
     }
