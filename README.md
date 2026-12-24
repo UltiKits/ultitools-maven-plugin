@@ -1,6 +1,6 @@
 # ultitools-maven-plugin
 
-Maven plugin for UltiTools developers. `docs` and `check-migration` work in any Maven project that depends on `com.ultikits:UltiTools-API`: an UltiTools module, or your own Bukkit/Paper plugin that declares `depend: [UltiTools]` and calls `UltiToolsAPI.connect(this)`. `deploy`, `withdraw` and `delete-module` publish UltiTools modules to UltiCloud and apply to modules only; `install` just copies a built JAR into a plugin folder.
+Maven plugin for UltiTools developers. `docs`, `check-migration` and `check-api-version` work in any Maven project that depends on `com.ultikits:UltiTools-API`: an UltiTools module, or your own Bukkit/Paper plugin that declares `depend: [UltiTools]` and calls `UltiToolsAPI.connect(this)`. `deploy`, `withdraw` and `delete-module` publish UltiTools modules to UltiCloud and apply to modules only; `install` just copies a built JAR into a plugin folder.
 
 `docs` and `check-migration` need the documentation bundle and migration table that ship inside UltiTools-API 7.1.0 and later. With UltiTools-API 7.0.0 or earlier, `docs` writes only `VERSION` (plus the downloaded guide) and `check-migration` logs that there is no migration table and checks nothing; neither fails the build.
 
@@ -11,6 +11,7 @@ Since version 2.0.0, the plugin talks only to the new UltiCloud backend (`/v1` A
 - `ultitools:install` copies the built JAR into a local test server's plugin folder (unchanged). It does nothing unless `pluginFolder` is set (`-DpluginFolder=...` or plugin configuration); `outputDirectory` and `fileName` default to the build output. Modules go to the framework's module folder, ordinary plugins to the server's `plugins/` folder.
 - `ultitools:docs` copies version-matched developer documentation into the build directory (optional, since 2.1.0).
 - `ultitools:check-migration` checks Java sources for removed and deprecated UltiTools APIs (optional, since 2.1.0).
+- `ultitools:check-api-version` checks that the declared `api-version` is high enough for the UltiTools-API members the project uses (optional; not in 2.1.0, available from the next release).
 
 ## Extracting developer documentation with `ultitools:docs`
 
@@ -73,6 +74,57 @@ Removed APIs fail the build; deprecated APIs only warn. Each diagnostic gives `f
 | Parameter | Property | Default | Meaning |
 |---|---|---|---|
 | `skip` | `ultitools.migration.skip` | `false` | Set `true` to skip reading the table and scanning Java sources. |
+
+## Checking `api-version` with `ultitools:check-api-version`
+
+This goal is not in 2.1.0. It is available from the next release and needs Maven 3.1 or later.
+
+You can compile against a newer UltiTools-API than the `api-version` you declare. An older server then loads your JAR and fails with `NoSuchMethodError` at the first call to a member it lacks. A hook that the older framework does not have is never called, without any error. This goal finds both before you publish.
+
+```bash
+mvn compile ultitools:check-api-version
+```
+
+To include the check in your build, add an execution with `<goal>check-api-version</goal>` to the plugin. Its default phase is `process-classes`.
+
+- **UltiTools modules:** the goal reads the integer `api-version` from `plugin.yml` in the build output, after resource filtering.
+- **Other plugins that depend on UltiTools:** `api-version` in your `plugin.yml` is Paper's, so set `apiVersion` to the level of the oldest UltiTools version you support, for example `-Dultitools.apiVersion=760`. UltiTools does not enforce this number for you.
+
+A level before 7.10.0 is the version without its dots (7.9.0 is `790`). From 7.10.0 on it is `major * 10000 + minor * 100 + patch` (7.10.0 is `71000`). A number that is no version's level, such as `7100`, fails the build.
+
+The goal resolves the UltiTools-API version that the level stands for from the project's repositories, and compares it with the version you compile against. The build fails when the older version lacks any of these:
+
+- a method, constructor, field, enum constant or type your classes use, including members you inherit and changed parameter or return types;
+- an annotation type or annotation attribute you set;
+- a framework method you override;
+- the implementation of a method that you leave to the framework. For example, `UltiToolsPlugin` implements `registerSelf()` since 7.3.0; a module without its own `registerSelf()` fails with `AbstractMethodError` on 7.0.0 through 7.2.0.
+
+Each error names the member and the first place that uses it. The summary names the lowest version that has them all:
+
+```text
+[ERROR] Not in UltiTools-API 7.0.0: com.example.Api#added(): void | used by example.App.run(App.java:6)
+api-version: 700 is too low: UltiTools-API 7.0.0 lacks 1 framework member(s) this project uses; see the errors above. The lowest version that has them all is 7.6.0: declare api-version: 760
+```
+
+A pass means that every member exists in that version, and that every method you leave to the framework is implemented there. It cannot tell whether the older version behaves the same, and it does not see reflection or classes from other modules that you shade into the JAR.
+
+Code inside a `try` block that catches `NoSuchMethodError`, `NoSuchFieldError`, `NoClassDefFoundError`, `IncompatibleClassChangeError` or `LinkageError` is not reported. If you check the framework version yourself, or an overridden hook may stay unused on older servers, list the member in `ignoredMembers`:
+
+```xml
+<configuration>
+  <ignoredMembers>
+    <ignoredMember>com.example.Api#added</ignoredMember>
+  </ignoredMembers>
+</configuration>
+```
+
+When the declared level is not lower than the compiled version, nothing is downloaded. Otherwise the first run downloads the older JAR, and a failing run also downloads the versions in between until one has every member. Offline runs use the versions already in the local repository and fail if the declared one is not there.
+
+| Parameter | Property | Default | Meaning |
+|---|---|---|---|
+| `apiVersion` | `ultitools.apiVersion` | from `plugin.yml` | Level to check. For plugins that are not UltiTools modules. |
+| `ignoredMembers` | `ultitools.apiVersion.ignoredMembers` | none | Members to accept: `package.Type` or `package.Type#member` (all overloads). Comma-separated on the command line. |
+| `skip` | `ultitools.apiVersion.skip` | `false` | Skip the check. |
 
 ## Publishing with `ultitools:deploy`
 
