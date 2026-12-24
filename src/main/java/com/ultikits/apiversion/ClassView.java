@@ -10,9 +10,14 @@ import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
 
@@ -51,6 +56,58 @@ final class ClassView implements Closeable {
         Map<String, Integer> found = new LinkedHashMap<>();
         collect(owner, signature, found);
         return found;
+    }
+
+    /** Returns the class whose implementation of an instance method runs, or {@code null} when it is left abstract. */
+    String implementation(String owner, String signature) throws IOException {
+        // Superclasses come before interfaces, so the first class decides and any default method does otherwise.
+        for (Map.Entry<String, Integer> declared : declarations(owner, signature).entrySet()) {
+            if ((declared.getValue() & Opcodes.ACC_ABSTRACT) == 0) {
+                return declared.getKey();
+            }
+            if ((find(declared.getKey()).access & Opcodes.ACC_INTERFACE) == 0) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /** Returns the signatures of the methods a type inherits or declares but nothing implements. */
+    Set<String> unimplemented(String owner) throws IOException {
+        Set<String> signatures = new LinkedHashSet<>();
+        for (ClassNode type : hierarchy(owner)) {
+            if (type == null) {
+                continue;
+            }
+            for (MethodNode method : type.methods) {
+                String signature = method.name + method.desc;
+                if ((method.access & Opcodes.ACC_ABSTRACT) != 0 && implementation(owner, signature) == null) {
+                    signatures.add(signature);
+                }
+            }
+        }
+        return signatures;
+    }
+
+    /** Whether a type this view does not have cuts its hierarchy short. */
+    boolean isIncomplete(String owner) throws IOException {
+        return hierarchy(owner).contains(null);
+    }
+
+    /** The type and its supertypes, nearest first; {@code null} stands for each one that is not there. */
+    private Set<ClassNode> hierarchy(String owner) throws IOException {
+        Set<ClassNode> types = new LinkedHashSet<>();
+        Deque<String> pending = new ArrayDeque<>(Collections.singleton(owner));
+        while (!pending.isEmpty()) {
+            ClassNode type = find(pending.remove());
+            if (types.add(type) && type != null) {
+                if (type.superName != null) {
+                    pending.add(type.superName);
+                }
+                pending.addAll(type.interfaces);
+            }
+        }
+        return types;
     }
 
     private void collect(String name, String signature, Map<String, Integer> found) throws IOException {

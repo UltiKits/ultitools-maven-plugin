@@ -50,6 +50,8 @@ final class References {
     /** Internal type name to the first place that uses it. */
     final Map<String, String> types = new LinkedHashMap<>();
     final Map<String, Member> members = new LinkedHashMap<>();
+    /** Types that must have every method implemented, concrete classes and lambda interfaces, with their location. */
+    final Map<String, String> implementers = new LinkedHashMap<>();
 
     private ClassNode source;
     private String method;
@@ -65,6 +67,9 @@ final class References {
     }
 
     private void scan(ClassNode node) {
+        if ((node.access & Opcodes.ACC_ABSTRACT) == 0) {
+            implementers.put(node.name, location());
+        }
         type(node.superName);
         node.interfaces.forEach(this::type);
         annotations(node.visibleAnnotations);
@@ -127,6 +132,7 @@ final class References {
         } else if (at instanceof InvokeDynamicInsnNode) {
             InvokeDynamicInsnNode dynamic = (InvokeDynamicInsnNode) at;
             type(Type.getMethodType(dynamic.desc));
+            implementers.putIfAbsent(Type.getReturnType(dynamic.desc).getInternalName(), location());
             for (Object argument : dynamic.bsmArgs) {
                 constant(argument);
             }

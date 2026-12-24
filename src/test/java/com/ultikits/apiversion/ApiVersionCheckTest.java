@@ -32,7 +32,11 @@ public class ApiVersionCheckTest extends TestCase {
                 + " public @interface Timed { long period() default 0; }",
         "package fw; public interface Task { void run(); }",
         "package fw; public class Text { public static void send(Task task) {} }",
-        "package fw; class Internal { public static void go() {} }"
+        "package fw; class Internal { public static void go() {} }",
+        "package fw; public interface Contract { boolean register(); }",
+        "package fw; public abstract class Base implements Contract { }",
+        "package fw; public interface Steps { void run(); void done(); }",
+        "package fw; public class Split { public Split() {} }"
     };
     private static final String[] NEW = {
         "package fw; public abstract class Plugin extends lib.Host {"
@@ -52,7 +56,12 @@ public class ApiVersionCheckTest extends TestCase {
         "package fw; public class Internal { public static void go() {} }",
         "package fw; import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME)"
                 + " public @interface Marker { Class<?> value(); }",
-        "package fw; public class Fresh { public Fresh() {} public void use() {} }"
+        "package fw; public class Fresh { public Fresh() {} public void use() {} }",
+        "package fw; public abstract class FreshBase extends Plugin { }",
+        "package fw; public interface Contract { boolean register(); }",
+        "package fw; public abstract class Base implements Contract { public boolean register() { return true; } }",
+        "package fw; public interface Steps { void run(); default void done() {} }",
+        "package fw; public class Split extends Plugin { public Split() {} }"
     };
 
     private Path root;
@@ -117,6 +126,49 @@ public class ApiVersionCheckTest extends TestCase {
         assertEquals(1, missing(Collections.<String>emptyList(),
                 "package app; abstract class Base extends fw.Plugin { protected void onPanel(fw.Mode mode) { } }",
                 "package app; class App extends Base { protected void onPanel(fw.Mode mode) { } }").size());
+    }
+
+    public void testMethodOnlyTheNewerFrameworkImplementsIsReported() throws Exception {
+        assertMissing("package app; class App extends fw.Base { }",
+                "fw.Base#register(): boolean | left abstract there and not implemented by app.App(App.java)");
+        assertMissing("package app; class App extends fw.Base { public boolean register() { return false; } }");
+        assertMissing("package app; abstract class App extends fw.Base { }");
+    }
+
+    public void testUnimplementedMethodIsReportedOnceForAProjectBaseClass() throws Exception {
+        assertEquals(Collections.singletonList(
+                "fw.Base#register(): boolean | left abstract there and not implemented by app.App(App.java)"),
+                missing(Collections.<String>emptyList(),
+                        "package app; abstract class Common extends fw.Base { }",
+                        "package app; class App extends Common { }"));
+        assertEquals(Collections.emptyList(), missing(Collections.<String>emptyList(),
+                "package app; abstract class Common extends fw.Base { public boolean register() { return true; } }",
+                "package app; class App extends Common { }"));
+    }
+
+    public void testLambdaForAnInterfaceThatHadMoreAbstractMethodsIsReported() throws Exception {
+        assertMissing("package app; class App {\n  Object steps() { return (fw.Steps) () -> { }; }\n}",
+                "fw.Steps#done(): void | left abstract there and not implemented by app.App.steps(App.java:2)");
+    }
+
+    public void testNewBaseTypeDoesNotHideMembersTheOlderVersionHas() throws Exception {
+        String source = "package app; class App extends fw.FreshBase {\n"
+                + "  public String name() { return super.name() + hostName() + describe(); }\n}";
+        String describe = "fw.Plugin#describe(): java.lang.String | used by app.App.name(App.java:2)";
+        assertMissing(source, "fw.FreshBase | used by app.App(App.java)", describe);
+        assertEquals(Collections.singletonList(describe), missing(Collections.singletonList("fw.FreshBase"), source));
+    }
+
+    public void testMemberGainedThroughANewSupertypeIsReported() throws Exception {
+        // Both versions have Split and Plugin#name(), but the older Split does not extend Plugin.
+        assertMissing("package app; class App { Object run() { return new fw.Split().name(); } }",
+                "fw.Plugin#name(): java.lang.String | used by app.App.run(App.java:1)");
+    }
+
+    public void testOverrideThatCallsSuperCountsAsOneMember() throws Exception {
+        assertMissing("package app; class App extends fw.Plugin {\n"
+                        + "  protected void onPanel(fw.Mode mode) { super.onPanel(mode); }\n}",
+                "fw.Plugin#onPanel(fw.Mode): void | used by app.App.onPanel(App.java:2)");
     }
 
     public void testNewTypeIsReportedOnceWithoutItsMembers() throws Exception {

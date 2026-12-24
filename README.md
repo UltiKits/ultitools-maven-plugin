@@ -96,7 +96,8 @@ The goal resolves the UltiTools-API version that the level stands for from the p
 
 - a method, constructor, field, enum constant or type your classes use, including members you inherit and changed parameter or return types;
 - an annotation type or annotation attribute you set;
-- a framework method you override.
+- a framework method you override;
+- the implementation of a method that you leave to the framework. For example, `UltiToolsPlugin` implements `registerSelf()` since 7.3.0; a module without its own `registerSelf()` fails with `AbstractMethodError` on 7.0.0 through 7.2.0.
 
 Each error names the member and the first place that uses it. The summary names the lowest version that has them all:
 
@@ -105,7 +106,7 @@ Each error names the member and the first place that uses it. The summary names 
 api-version: 700 is too low: UltiTools-API 7.0.0 lacks 1 framework member(s) this project uses; see the errors above. The lowest version that has them all is 7.6.0: declare api-version: 760
 ```
 
-A pass means that every member exists in that version. It cannot tell whether the older version behaves the same, and it does not see reflection or classes from other modules that you shade into the JAR.
+A pass means that every member exists in that version, and that every method you leave to the framework is implemented there. It cannot tell whether the older version behaves the same, and it does not see reflection or classes from other modules that you shade into the JAR.
 
 Code inside a `try` block that catches `NoSuchMethodError`, `NoSuchFieldError`, `NoClassDefFoundError`, `IncompatibleClassChangeError` or `LinkageError` is not reported. If you check the framework version yourself, or an overridden hook may stay unused on older servers, list the member in `ignoredMembers`:
 

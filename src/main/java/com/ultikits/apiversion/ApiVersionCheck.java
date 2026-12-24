@@ -86,12 +86,22 @@ public final class ApiVersionCheck implements Closeable {
                 String owner = frameworkDeclaration(member);
                 // A missing type is reported once, not again for each of its members.
                 if (owner == null || missingTypes.contains(owner) || isIgnored(owner, member.signature)
-                        || isPresent(older, member)
-                        || !reported.add(owner + "#" + member.signature + member.override)) {
+                        || isPresent(older, member, owner) || !reported.add(owner + "#" + member.signature)) {
                     continue;
                 }
                 missing.add(display(owner) + "#" + describe(member.signature)
                         + (member.override ? " | overridden by " : " | used by ") + member.location);
+            }
+            for (Map.Entry<String, String> implementer : references.implementers.entrySet()) {
+                for (String signature : older.unimplemented(implementer.getKey())) {
+                    String owner = compiled.implementation(implementer.getKey(), signature);
+                    if (owner != null && compiled.origin(owner) == ClassView.Origin.FRAMEWORK
+                            && !missingTypes.contains(owner) && !isIgnored(owner, signature)
+                            && reported.add(owner + "#" + signature)) {
+                        missing.add(display(owner) + "#" + describe(signature)
+                                + " | left abstract there and not implemented by " + implementer.getValue());
+                    }
+                }
             }
             return new ArrayList<>(missing);
         }
@@ -111,13 +121,14 @@ public final class ApiVersionCheck implements Closeable {
         return null;
     }
 
-    private static boolean isPresent(ClassView view, References.Member member) throws IOException {
+    private static boolean isPresent(ClassView view, References.Member member, String declaring) throws IOException {
         for (String owner : view.declarations(member.owner, member.signature).keySet()) {
             if (!member.override || view.origin(owner) != ClassView.Origin.PROJECT) {
                 return true;
             }
         }
-        return false;
+        // A missing type in between hides what its supertypes have; that type is reported itself.
+        return view.isIncomplete(member.owner) && !view.declarations(declaring, member.signature).isEmpty();
     }
 
     private boolean isIgnored(String owner, String signature) {
