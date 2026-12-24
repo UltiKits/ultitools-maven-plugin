@@ -24,7 +24,8 @@ public class ApiVersionCheckTest extends TestCase {
     private static final String[] OLD = {
         "package fw; public abstract class Plugin extends lib.Host {"
                 + " public String name() { return \"\"; } void hidden() {} }",
-        "package fw; public class Store { public void insert(Integer row) {} public Store() {} }",
+        "package fw; public class Store { public void insert(Integer row) {} public Store() {}"
+                + " public Store(long id) {} }",
         "package fw; public class BigStore extends Store { public BigStore() {} public BigStore(int size) {} }",
         "package fw; public enum Mode { A }",
         "package fw; import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME)"
@@ -39,9 +40,10 @@ public class ApiVersionCheckTest extends TestCase {
                 + " public String describe() { return \"\"; } protected void onPanel(Mode mode) {}"
                 + " public String hostName() { return \"\"; } public String toString() { return \"\"; } }",
         "package fw; public class Store { public void insert(Number row) {} public Store() {} public Store(int size) {}"
+                + " public Store(long id) {}"
                 + " public int count; }",
         "package fw; public class BigStore extends Store { public BigStore() {} public BigStore(int size) {}"
-                + " public BigStore(String name) {} }",
+                + " public BigStore(long id) {} }",
         "package fw; public enum Mode { A, B }",
         "package fw; import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME)"
                 + " public @interface Timed { long period() default 0; String config() default \"\"; }",
@@ -98,9 +100,9 @@ public class ApiVersionCheckTest extends TestCase {
     }
 
     public void testNewConstructorIsNotSatisfiedByTheSuperclass() throws Exception {
-        assertMissing("package app; class App { Object a = new fw.Store(1), b = new fw.BigStore(1), c = new fw.BigStore(\"\"); }",
+        assertMissing("package app; class App { Object a = new fw.Store(1), b = new fw.BigStore(1), c = new fw.BigStore(1L); }",
                 "fw.Store#<init>(int): void | used by app.App.<init>(App.java:1)",
-                "fw.BigStore#<init>(java.lang.String): void | used by app.App.<init>(App.java:1)");
+                "fw.BigStore#<init>(long): void | used by app.App.<init>(App.java:1)");
     }
 
     public void testOverriddenHookIsReportedAlthoughNothingReferencesIt() throws Exception {
