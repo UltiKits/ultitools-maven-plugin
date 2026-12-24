@@ -35,6 +35,6 @@ public final class ApiLevel {
         String version = level < 1000
                 ? level / 100 + "." + level / 10 % 10 + "." + level % 10
                 : level / 10000 + "." + level / 100 % 100 + "." + level % 100;
-        return of(version) == level ? version : null;
+        return level > 0 && of(version) == level ? version : null;
     }
 }

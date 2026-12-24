@@ -145,6 +145,7 @@
                     <scriptVariables>
                         <docsFixtureHooks>${project.basedir}/src/it/support/docs-fixture-hooks.groovy</docsFixtureHooks>
                         <migrationFixtureHooks>${project.basedir}/src/it/support/migration-fixture-hooks.groovy</migrationFixtureHooks>
+                        <apiVersionFixtureHooks>${project.basedir}/src/it/support/api-version-fixture-hooks.groovy</apiVersionFixtureHooks>
                     </scriptVariables>
                     <streamLogs>false</streamLogs>
                     <showErrors>true</showErrors>
